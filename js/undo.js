@@ -1,0 +1,50 @@
+// Loading, answering and undoing a game. Needs no DOM. A generator can't be copied, so undo replays the answer log.
+(function (root) {
+  'use strict';
+  // Prompts that end what can be taken back, whatever else happened.
+  const COMMITS = ['attackers', 'blocks', 'mulligan'];
+
+  // Manual corrections made at the physical table, and the Full Control flag.
+  function applyManual(g, x) {
+    const p = g.players[x.pid];
+    if (x.key === 'life') p.life += x.n;
+    if (x.key === 'hand') p.physHand = Math.max(0, p.physHand + x.n);
+    if (x.key === 'lib') p.physLib = Math.max(0, p.physLib + x.n);
+    if (x.key === 'lands') p.landsPlayed = Math.max(0, p.landsPlayed + x.n);
+    if (x.key === 'manualPay') p.manualPay = !!x.n;
+    g.touch();
+  }
+  // st holds g, it, r, cfg, answers, manual and undo. The UI passes its own state object.
+  function load(st, cfg, answers, manual = []) {
+    const g = new root.MTG.Game(cfg); g.events = [];
+    const it = g.main(); let r = it.next();
+    const queue = manual.slice(), done = [];
+    for (let i = 0; i < answers.length && !r.done; i++) {
+      while (queue.length && queue[0].at <= i) applyManual(g, queue.shift());
+      done.push(answers[i]);
+      r = it.next(answers[i]);
+    }
+    while (queue.length) applyManual(g, queue.shift());
+    g.events = [];
+    Object.assign(st, { cfg, g, it, r, answers: done, manual: manual.slice(), undo: [] });
+    return st;
+  }
+  function feed(st, a, isHuman) {
+    const d = st.r.value, seq = st.g.commitSeq, at = st.answers.length;
+    st.answers.push(a);
+    st.r = st.it.next(a);
+    const final = !isHuman || st.r.done || st.g.over || st.g.commitSeq !== seq || (d.kind === 'priority' && a === -1) || COMMITS.includes(d.kind);
+    if (final) st.undo.length = 0; else st.undo.push(at);
+  }
+  // Takes back the last n answers. Returns false when nothing can be undone.
+  function undo(st, n = 1) {
+    if (!st.undo.length) return false;
+    const keep = st.undo.slice();
+    let at = 0;
+    for (let i = 0; i < n && keep.length; i++) at = keep.pop();
+    load(st, st.cfg, st.answers.slice(0, at), st.manual.filter(m => m.at <= at));
+    st.undo = keep;
+    return true;
+  }
+  root.MTG_UNDO = { load, feed, undo, applyManual };
+})(globalThis);

@@ -1,0 +1,11 @@
+# Delegation workspace: specs, worker logs, cost ledger (kept local)
+tasks/
+
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
+.env
+.env.*

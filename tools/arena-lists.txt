@@ -1,0 +1,349 @@
+# MTG Arena starter decks. Source: mtg.wiki "Color Challenge decks" (August 2020 versions)
+# and "Foundations Starter Decks" (March 19, 2025 versions). 60 cards each.
+# Format: "== id | Name | colors | group" then "count Card name" lines.
+
+== keep-the-peace | Keep the Peace | W | mono
+4 Charmed Stray
+2 Fencing Ace
+4 Hallowed Priest
+3 Impassioned Orator
+2 Moorland Inquisitor
+2 Angel of Vitality
+2 Leonin Warleader
+1 Serra Angel
+1 Spiritual Guardian
+1 Angelic Guardian
+2 Inspiring Commander
+1 Goring Ceratops
+3 Pacifism
+1 Angelic Reward
+4 Tactical Advantage
+1 Confront the Assault
+1 Bond of Discipline
+25 Plains
+
+== aerial-domination | Aerial Domination | U | mono
+2 Wall of Runes
+2 Sworn Guardian
+3 Waterkin Shaman
+3 Cloudkin Seer
+3 Warden of Evos Isle
+2 Octoprophet
+2 Soulblade Djinn
+2 Windstorm Drake
+1 Frilled Sea Serpent
+2 Riddlemaster Sphinx
+1 Windreader Sphinx
+3 Waterknot
+3 Unsummon
+2 Glint
+2 Winged Words
+1 Sleep
+1 Overflowing Insight
+25 Island
+
+== cold-blooded-killers | Cold-Blooded Killers | B | mono
+2 Sanitarium Skeleton
+2 Typhoid Rats
+3 Malakir Cullblade
+2 Vampire Opportunist
+2 Mardu Outrider
+3 Savage Gorger
+2 Skeleton Archer
+2 Sengir Vampire
+1 Soulhunter Rakshasa
+1 Nightmare
+2 Demon of Loathing
+1 Eternal Thirst
+4 Compound Fracture
+1 Cruel Cut
+3 Unlikely Aid
+3 Murder
+1 Bad Deal
+25 Swamp
+
+== goblins-everywhere | Goblins Everywhere! | R | mono
+3 Tin Street Cadet
+2 Goblin Tunneler
+4 Nest Robber
+2 Molten Ravager
+2 Goblin Gang Leader
+1 Goblin Trashmaster
+2 Ogre Battledriver
+1 Immortal Phoenix
+1 Volcanic Dragon
+2 Siege Dragon
+2 Raid Bombardment
+3 Shock
+2 Storm Strike
+2 Burn Bright
+2 Inescapable Blaze
+4 Goblin Gathering
+25 Mountain
+
+== large-and-in-charge | Large and in Charge | G | mono
+3 Jungle Delver
+4 Ilysian Caryatid
+2 Woodland Mystic
+2 Wildwood Patrol
+4 Baloth Packhunter
+1 Prized Unicorn
+2 Rumbling Baloth
+1 World Shaper
+2 Gigantosaurus
+2 Sentinel Spider
+2 Affectionate Indrik
+2 Rampaging Brontodon
+2 Colossal Majesty
+1 Epic Proportions
+2 Stony Strength
+3 Rabid Bite
+25 Forest
+
+== arcane-aerialists | Arcane Aerialists | WU | duo
+2 Aegis Turtle
+2 Cloudblazer
+1 Curator of Destinies
+2 Dazzling Angel
+3 Empyrean Eagle
+2 Fog Bank
+1 Giada, Font of Hope
+2 Healer's Hawk
+1 High Fae Trickster
+2 Inspiring Overseer
+1 Lyra Dawnbringer
+2 Serra Angel
+2 Spectral Sailor
+2 Vanguard Seraph
+2 Youthful Valkyrie
+2 Faebloom Trick
+2 Chart a Course
+2 Goldvein Pick
+3 Stasis Snare
+8 Plains
+7 Island
+4 Azorius Guildgate
+1 Temple of Enlightenment
+4 Tranquil Cove
+
+== graveyard-gifts | Graveyard Gifts | UB | duo
+1 Abyssal Harvester
+2 Arbiter of Woe
+1 Arcanis the Omnipotent
+2 Billowing Shriekmass
+2 Brineborn Cutthroat
+2 Crow of Dark Tidings
+4 Dreadwing Scavenger
+3 Gleaming Barrier
+1 Kiora, the Rising Tide
+2 Bake into a Pie
+2 Essence Scatter
+4 Opt
+4 Stab
+2 Inspiration from Beyond
+1 Rise of the Dark Realms
+3 Zombify
+4 Dimir Guildgate
+4 Dismal Backwater
+7 Island
+8 Swamp
+1 Temple of Deceit
+
+== reckless-raid | Reckless Raid | BR | duo
+1 Alesha, Who Laughs at Fate
+2 Battlesong Berserker
+4 Diregraf Ghoul
+3 Goblin Boarders
+1 High-Society Hunter
+3 Infestation Sage
+1 Massacre Wurm
+3 Perforating Artist
+1 Searslicer Goblin
+3 Slumbering Cerberus
+2 Strongbox Raider
+3 Vampire Gourmand
+3 Abrade
+2 Burst Lightning
+2 Fake Your Own Death
+2 Hero's Downfall
+4 Bloodfell Caves
+7 Mountain
+4 Rakdos Guildgate
+8 Swamp
+1 Temple of Malice
+
+== path-of-power | Path of Power | RG | duo
+1 Ashroot Animist
+2 Axgard Cavalry
+2 Beast-Kin Ranger
+2 Courageous Goblin
+2 Eager Trufflesnout
+2 Giant Cindermaw
+1 Halana and Alena, Partners
+3 Llanowar Elves
+2 Mild-Mannered Librarian
+3 Nessian Hornbeetle
+2 Ruby, Daring Tracker
+2 Skyraker Giant
+1 Spinner of Souls
+1 Vizier of the Menagerie
+1 Bulk Up
+2 Scorching Dragonfire
+2 Snakeskin Veil
+2 Bushwhack
+2 Felling Blow
+1 Garruk's Uprising
+8 Forest
+4 Gruul Guildgate
+7 Mountain
+4 Rugged Highlands
+1 Temple of Abandon
+
+== cat-attack | Cat Attack | GW | duo
+1 Arahbo, the First Fang
+2 Dawnwing Marshal
+2 Felidar Savior
+3 Good-Fortune Unicorn
+4 Helpful Hunter
+3 Leonin Vanguard
+1 Regal Caracal
+3 Savannah Lions
+4 Wary Thespian
+4 Claws Out
+2 Giant Growth
+2 Felling Blow
+1 Angelic Destiny
+1 Anthem of Champions
+2 Banishing Light
+1 Unflinching Courage
+4 Blossoming Sands
+6 Forest
+9 Plains
+4 Selesnya Guildgate
+1 Temple of Plenty
+
+== vampiric-hunger | Vampiric Hunger | WB | duo
+3 Ajani's Pridemate
+2 Cat Collector
+2 Dazzling Angel
+1 Elenda, Saint of Dusk
+2 Fiendish Panda
+2 Healer's Hawk
+2 Hinterland Sanctifier
+2 Inspiring Overseer
+2 Sanguine Syphoner
+2 Sun-Blessed Healer
+2 Twinblade Paladin
+2 Vampire Nighthawk
+2 Vengeful Bloodwitch
+2 Moment of Craving
+2 Moment of Triumph
+2 Mortify
+2 Tribute to Hunger
+1 Angelic Destiny
+1 Phyrexian Arena
+4 Orzhov Guildgate
+8 Plains
+4 Scoured Barrens
+7 Swamp
+1 Temple of Silence
+
+== wondrous-wizardry | Wondrous Wizardry | UR | duo
+1 Archmage of Runes
+1 Balmor, Battlemage Captain
+1 Drake Hatcher
+2 Enigma Drake
+4 Ghitu Lavarunner
+2 Heartfire Immolator
+2 Mischievous Mystic
+1 Niv-Mizzet, Visionary
+1 Ovika, Enigma Goliath
+3 Tolarian Terror
+2 Arcane Epiphany
+4 Burst Lightning
+3 Dive Down
+2 Fiery Annihilation
+4 Opt
+3 Chart a Course
+8 Island
+7 Mountain
+4 Izzet Guildgate
+4 Swiftwater Cliffs
+1 Temple of Epiphany
+
+== morbid-machinations | Morbid Machinations | BG | duo
+2 Cackling Prowler
+2 Eager Trufflesnout
+2 Infernal Vessel
+2 Infestation Sage
+3 Llanowar Elves
+1 Midnight Reaper
+2 Needletooth Pack
+1 Quilled Greatwurm
+2 Reassembling Skeleton
+1 Scavenging Ooze
+1 Spinner of Souls
+2 Tragic Banshee
+2 Vampire Gourmand
+3 Wardens of the Cycle
+2 Wary Thespian
+2 Undying Malice
+2 Eaten Alive
+2 Felling Blow
+2 Vampiric Rites
+8 Forest
+4 Golgari Guildgate
+4 Jungle Hollow
+7 Swamp
+1 Temple of Malady
+
+== might-of-the-legion | Might of the Legion | RW | duo
+1 Aurelia, the Warleader
+2 Axgard Cavalry
+3 Crusader of Odric
+2 Dauntless Veteran
+2 Dawnwing Marshal
+3 Fanatical Firebrand
+2 Frenzied Goblin
+1 Krenko, Mob Boss
+2 Resolute Reinforcements
+1 Searslicer Goblin
+2 Serra Angel
+2 Burst Lightning
+2 Goblin Surprise
+2 Valorous Stance
+2 Dragon Fodder
+2 Heroic Reinforcements
+2 Release the Dogs
+1 Celestial Armor
+2 Goldvein Pick
+2 Boros Guildgate
+8 Mountain
+9 Plains
+1 Temple of Triumph
+4 Wind-Scarred Crag
+
+== learn-from-the-land | Learn From the Land | GU | duo
+2 Apothecary Stomper
+2 Bigfin Bouncer
+4 Druid of the Cowl
+2 Elfsworn Giant
+3 Exclusion Mage
+3 Llanowar Elves
+1 Loot, Exuberant Explorer
+2 Magnigoth Sentry
+2 Mild-Mannered Librarian
+2 Mischievous Mystic
+1 Mossborn Hydra
+1 Rampaging Baloths
+2 Spectral Sailor
+2 Tatyova, Benthic Druid
+2 Quick Study
+2 Circuitous Route
+2 Felling Blow
+1 Primeval Bounty
+10 Forest
+5 Island
+4 Simic Guildgate
+1 Temple of Mystery
+4 Thornwood Falls

@@ -1,0 +1,210 @@
+[
+ {
+  "title": "Aang Tutorial",
+  "color": "White",
+  "id": "aang-tutorial",
+  "cards": {
+   "Aang, Air Nomad": 1,
+   "Appa, Aang's Companion": 1,
+   "Momo, Rambunctious Rascal": 1,
+   "Katara, Heroic Healer": 1,
+   "Sokka, Wolf Cove's Protector": 1,
+   "Aardvark Sloth": 1,
+   "Sledding Otter-Penguin": 1,
+   "Tundra Wall": 1,
+   "Wolf Cove Villager": 1,
+   "Aang's Defense": 1,
+   "Razor Rings": 1,
+   "Path to Redemption": 1,
+   "Plains": 8
+  }
+ },
+ {
+  "title": "Allies",
+  "color": "White",
+  "id": "allies",
+  "cards": {
+   "Aang, the Last Airbender": 1,
+   "Suki, Kyoshi Warrior": 1,
+   "Rabaroo Troop": 1,
+   "Master Piandao": 1,
+   "Kyoshi Warrior Guard": 1,
+   "Jeong Jeong's Deserters": 1,
+   "Glider Kids": 1,
+   "Avatar Enthusiasts": 1,
+   "Airbending Lesson": 1,
+   "Path to Redemption": 1,
+   "Allied Teamwork": 1,
+   "Mechanical Glider": 1,
+   "Thriving Heath": 1,
+   "Plains": 7
+  }
+ },
+ {
+  "title": "Spells",
+  "color": "Blue",
+  "id": "spells",
+  "cards": {
+   "Master Pakku": 1,
+   "First-Time Flyer": 1,
+   "Geyser Leaper": 1,
+   "Iguana Parrot": 1,
+   "Rowdy Snowballers": 1,
+   "Serpent of the Pass": 1,
+   "Turtle-Seals": 1,
+   "Abandon Attachments": 1,
+   "It'll Quench Ya!": 1,
+   "Lost in the Spirit World": 1,
+   "Water Whip": 1,
+   "Barrels of Blasting Jelly": 1,
+   "Thriving Isle": 1,
+   "Island": 7
+  }
+ },
+ {
+  "title": "Waterbending",
+  "color": "Blue",
+  "id": "waterbending",
+  "cards": {
+   "The Terror of Serpent's Pass": 1,
+   "Katara, Bending Prodigy": 1,
+   "Sokka, Lateral Strategist": 1,
+   "Cat-Owl": 1,
+   "Flexible Waterbender": 1,
+   "Flying Dolphin-Fish": 1,
+   "Giant Koi": 1,
+   "Otter-Penguin": 1,
+   "Deny Entry": 1,
+   "Waterbending Lesson": 1,
+   "Watery Grasp": 1,
+   "Bender's Waterskin": 1,
+   "Thriving Isle": 1,
+   "Island": 7
+  }
+ },
+ {
+  "title": "Attacking",
+  "color": "Black",
+  "id": "attacking",
+  "cards": {
+   "Beetle-Headed Merchants": 1,
+   "Cat-Gator": 1,
+   "Corrupt Court Official": 1,
+   "Fire Nation Ambushers": 1,
+   "Hei Bai, Spirit of Balance": 1,
+   "Lion Vulture": 1,
+   "Merchant of Many Hats": 1,
+   "Pretending Poxbearers": 1,
+   "Purple Pentapus": 1,
+   "Heartless Act": 1,
+   "Dai Li Indoctrination": 1,
+   "Epic Downfall": 1,
+   "Thriving Moor": 1,
+   "Swamp": 7
+  }
+ },
+ {
+  "title": "Counters",
+  "color": "Black",
+  "id": "counters",
+  "cards": {
+   "Buzzard-Wasp Colony": 1,
+   "Earth Village Ruffians": 1,
+   "Elephant-Rat": 1,
+   "Fire Nation Engineer": 1,
+   "Fire Nation Sentinels": 1,
+   "Gilacorn": 1,
+   "Hog-Monkey": 1,
+   "Long Feng, Grand Secretariat": 1,
+   "Azula Always Lies": 1,
+   "Dai Li Indoctrination": 1,
+   "Feed the Swarm": 1,
+   "Ozai's Cruelty": 1,
+   "Thriving Moor": 1,
+   "Swamp": 7
+  }
+ },
+ {
+  "title": "Zuko Tutorial",
+  "color": "Red",
+  "id": "zuko-tutorial",
+  "cards": {
+   "Zuko, Avatar Hunter": 1,
+   "Iroh, Firebending Instructor": 1,
+   "Zhao, the Seething Flame": 1,
+   "Warship Scout": 1,
+   "Komodo Rhino": 1,
+   "Fire Nation Soldier": 1,
+   "Dragon Moose": 1,
+   "Capital Guard": 1,
+   "Run Amok": 1,
+   "Explosive Shot": 1,
+   "Zuko's Offense": 1,
+   "Fire Nation's Conquest": 1,
+   "Mountain": 8
+  }
+ },
+ {
+  "title": "Firebending",
+  "color": "Red",
+  "id": "firebending",
+  "cards": {
+   "Zuko, Exiled Prince": 1,
+   "Deserter's Disciple": 1,
+   "Fire Nation Archers": 1,
+   "Fire Sages": 1,
+   "Loyal Fire Sage": 1,
+   "Mongoose Lizard": 1,
+   "Rough Rhino Cavalry": 1,
+   "Vindictive Warden": 1,
+   "Yuyan Archers": 1,
+   "How to Start a Riot": 1,
+   "Lightning Strike": 1,
+   "Roku's Mastery": 1,
+   "Thriving Bluff": 1,
+   "Mountain": 7
+  }
+ },
+ {
+  "title": "Earthbending",
+  "color": "Green",
+  "id": "earthbending",
+  "cards": {
+   "Toph, the Blind Bandit": 1,
+   "Badgermole": 1,
+   "Bumi, Eclectic Earthbender": 1,
+   "Earth Kingdom Soldier": 1,
+   "Earth Village Ruffians": 1,
+   "Haru, Hidden Talent": 1,
+   "Rebellious Captives": 1,
+   "Pillar Launch": 1,
+   "Rocky Rebuke": 1,
+   "Earth Rumble": 1,
+   "Earthbending Lesson": 1,
+   "Explore": 1,
+   "Thriving Grove": 1,
+   "Forest": 7
+  }
+ },
+ {
+  "title": "Big Creatures",
+  "color": "Green",
+  "id": "big-creatures",
+  "cards": {
+   "Eel-Hounds": 1,
+   "Flopsie, Bumi's Buddy": 1,
+   "Frog-Squirrels": 1,
+   "Hippo-Cows": 1,
+   "Ostrich-Horse": 1,
+   "Raucous Audience": 1,
+   "Saber-Tooth Moose-Lion": 1,
+   "Turtle-Duck": 1,
+   "Hog-Monkey Rampage": 1,
+   "Match the Odds": 1,
+   "Seismic Tutelage": 1,
+   "Mechanical Glider": 1,
+   "Thriving Grove": 1,
+   "Forest": 7
+  }
+ }
+]
