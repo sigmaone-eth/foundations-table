@@ -1,91 +1,166 @@
 # Foundations Table: current state
 
-Checked 2026-11-01 against the code in this folder. Live version: Version 7.
+Checked 2026-11-10 against the code in this folder.
+Local folder matches the live artifact (checked 2026-11-10).
 Link: https://claude.ai/artifact/KgGbtThn6JWzMa5GvxzXuh
 
 ## What works
 
-**Modes**
-- Watch any two of the five decks play each other (pause, step, speed), or run a batch of games
-- Play digitally against the computer
-- Play your physical Wretched Ranks against a virtual deck (the game tracks your real hand and library counts)
+These features are present in the code. Headless checks are listed below; browser behaviour was not checked today.
 
-**Rules**
-- 1v1 Commander: 40 life, 21 commander damage, commander tax
-- Stack, priority, triggers, combat, mulligans, monarch, ward, sagas, equipment, kicker, flashback, cycling
-- Games save and resume
+**Modes**
+
+- Foundations Commander: choose from five 100-card decks, with 40 life, commander tax and 21 commander damage.
+- Arena: choose from fifteen 60-card starter decks and play at 20 life.
+- Avatar Beginner Box: combine any two of ten 20-card packs into a 40-card deck and play at 20 life.
+- Watch a match with pause, step and speed controls.
+- Play a virtual deck against the computer.
+- Play a physical deck against a virtual opponent, report plays, follow table instructions and correct life, hand, library and land counts.
+- Play Foundations or Arena with two, three or four players in virtual, watch or batch mode; choose opponents for attacks and targets, and keep watching after elimination.
+- Run batches and compare decks or tables; Avatar also has pack rankings and a stored Pack matchups screen.
+- Card simulator: search a deck, pick a card and watch a short demonstration with a written play-by-play.
+
+**Rules and controls**
+
+- Stack, priority, triggers, combat, mulligans, monarch, ward, sagas, equipment, kicker, flashback and cycling have engine support.
+- Avatar cards use airbending, waterbending, earthbending and firebending.
+- New games ask humans to order different simultaneous triggers; older saves keep their previous order.
+- New games let humans split blocked attackers' damage and choose waterbending payment objects; older saves keep automatic choices.
+- Human games save and resume by replaying recorded answers and manual corrections; saved-game fixtures are tested.
+- Undo takes back uncommitted answers or current selections, using the arrow or Z; your own spell waits for Resolve.
+- Phase stops can be set for your turn and opponents' turns.
+- Full Control holds priority and lets you tap payment sources individually or finish with auto-pay.
+- Auto-pass skips routine priority; physical mode can stop when you have a real hand and open mana.
+- Keyboard controls include Space to pass, Enter to pass until opponents act, Shift+Enter to pass the turn, Escape to stop passing, Ctrl for temporary Full Control, Ctrl+Shift to toggle it, Q twice to tap lands and M to mute.
+- Concede ends your participation and records the result; multiplayer can continue without you.
 
 **Interface**
-- Arena-style board, hand cards rise and grow 1.9x on hover, battlefield cards shrink to fit the window
-- Stats log with filter tabs, delete one match, or reset all
+
+- The board groups matching permanents, fits battlefield cards to the window and enlarges hand cards on hover or keyboard focus.
+- Right-click zoom shows a card and its current state; graveyard, exile and command-zone browsers show their cards.
+- Card explanations describe costs and abilities in the simulator; unavailable plays and combat actions have reason tooltips.
+- Computer actions show a thinking indicator, card movement, land taps, target arrows and staggered attacks, with slow, normal and fast pacing.
+- Life changes, damage, deaths, commander damage and game-end summaries have visual feedback.
+- Synthesized sound follows table actions; mute and volume settings are saved.
+- Stats show game history, filters, deck results and multiplayer placing; individual records can be deleted or all records reset.
+- Report bug prepares a report with game context and recent moves, then opens a prefilled form for the player to submit.
 
 ## Test results (run today)
 
+Commands ran on 2026-11-10. The sim numbers were reproduced exactly by a second, independent run the same day.
+
+`node tools/test.mjs` exited 0:
+
 | Check | Result |
 |---|---|
-| Rules scenario checks | 64 passed, 0 failed |
-| Random-input games, digital | 200 finished, 0 errors |
-| Random-input games, physical | 200 finished, 0 errors |
-| Computer vs computer, all pairings | 100 games, 0 errors, 15.9 turns on average |
-| How those 100 games ended | 90 by life total, 10 by commander damage |
+| Rules scenario checks | 335 passed, 0 failed |
+| Undo fuzz, digital / physical | 30 / 30 finished; 454 / 443 undos; 0 / 0 bad |
+| Avatar fuzz, digital / physical | 150 / 150 finished; 0 / 0 errors |
+| Simulator demos | 781 demos, 0 errors, 0 cards unused |
+| Fuzz, four players | 100 finished, 0 errors, 253 eliminations, 73 with winner |
+| Computer, four players | 40 games, 0 errors, 0 draws, 37.6 average turns |
+| Fuzz, three players | 100 finished, 0 errors, 194 eliminations, 97 with winner |
+| Computer, three players | 40 games, 0 errors, 0 draws, 25.1 average turns |
+| Fuzz, digital | 200 finished, 0 errors, 290 distinct spells |
+| Fuzz, physical | 200 finished, 0 errors, 290 distinct spells |
+| Fuzz, Full Control payment, digital / physical | 50 / 50 finished, 0 / 0 errors, 276 / 262 distinct spells |
+| Fuzz, old-save rules, digital / physical | 50 / 50 finished, 0 / 0 errors, 276 / 268 distinct spells |
+
+`node tools/invariants.mjs 10 5` exited 0:
+
+| Group | Result |
+|---|---|
+| random 2p | 10/10 clean |
+| computer 2p | 5/5 clean |
+| random 3p | 10/10 clean |
+| computer 3p | 5/5 clean |
+| random 4p | 10/10 clean |
+| computer 4p | 5/5 clean |
+| random arena 2p | 10/10 clean |
+| computer arena 2p | 5/5 clean |
+| random avatar 2p | 10/10 clean |
+| Crashes | 0 |
+
+`node tools/sim.mjs 10 1` exited 0. It ran ten games per Foundations pairing, starting at seed 1, in under ten minutes.
+
+| Check | Result |
+|---|---|
+| Computer vs computer, all Foundations pairings | 100 games, 0 errors, 17.0 average turns |
+| Decisions and time per game | 186 decisions, about 60 ms on average (varies by machine) |
+| How games ended | 90 by life total, 10 by commander damage |
+| Distinct spells cast | 288 |
+
+`node tools/check.mjs` printed `check: OK`.
 
 ## Card coverage
 
-| Deck | Non-basic cards | Custom script | Text parser only | Text not handled |
-|---|---|---|---|---|
-| Calling All Angels | 68 | 63 | 5 | 0 |
-| Keen Engineering | 66 | 55 | 11 | 0 |
-| Wretched Ranks | 67 | 63 | 4 | 0 |
-| Reign of Dragons | 68 | 64 | 4 | 0 |
-| Tramplesaurus Rex | 68 | 59 | 7 | 0 (2 more have no rules text) |
+Recounted from unique non-basic cards in each Foundations deck, including its commander, using the same oracle parser and script registry as `tools/sim.mjs`.
 
-"Text not handled: 0" means every card has code behind its text. It does not mean every card
-was checked for correct behaviour. The scenario checks cover a few dozen cards directly. The rest
-are only known not to crash.
+| Deck | Non-basic cards | Custom script | Text parser only | Text not handled | No rules text |
+|---|---|---|---|---|---|
+| Calling All Angels | 68 | 63 | 5 | 0 | 0 |
+| Keen Engineering | 66 | 55 | 11 | 0 | 0 |
+| Wretched Ranks | 67 | 63 | 4 | 0 | 0 |
+| Reign of Dragons | 68 | 64 | 4 | 0 | 0 |
+| Tramplesaurus Rex | 68 | 59 | 7 | 0 | 2 |
+
+The sim audit printed `Cards with text but no script: 0`. It does not load Arena or Avatar data or scripts, so those decks are not covered by this audit or the sim win/loss table.
+
+Zero unhandled text means each card has a script or its text parses. It does not prove that every ability behaves correctly. Scenario checks test selected interactions; fuzz and demo runs mainly detect crashes and failed checks.
 
 ## Computer strength
 
-From the earlier 200-game run (80 games per deck):
+From today's `node tools/sim.mjs 10 1`, with 40 games per deck:
 
-| Deck | Won | Lost |
-|---|---|---|
-| Calling All Angels | 63 | 17 |
-| Tramplesaurus Rex | 49 | 31 |
-| Reign of Dragons | 35 | 45 |
-| Keen Engineering | 33 | 47 |
-| Wretched Ranks | 20 | 60 |
+| Deck | Won | Lost | Drawn |
+|---|---|---|---|
+| Calling All Angels | 23 | 17 | 0 |
+| Keen Engineering | 21 | 19 | 0 |
+| Wretched Ranks | 11 | 29 | 0 |
+| Reign of Dragons | 17 | 23 | 0 |
+| Tramplesaurus Rex | 28 | 12 | 0 |
 
-Today's 100 games show the same top and bottom: Angels 27-13, Wretched 11-29.
-These numbers measure how well the computer pilots each deck, not how good the real deck is.
+These numbers measure how well the computer pilots each deck, not how good the real deck is. This sim uses the default rules configuration, not the current UI's new-game configuration. Arena, Avatar and multiplayer strength were not measured in this run.
 
 ## Known limits
 
-1. **Two players only.** Commander is usually played with four, and there is no multiplayer.
-2. **The computer plays by simple scoring rules.** It doesn't plan ahead, and it is noticeably weak with Wretched Ranks.
-3. **10 spells were never cast by the computer in today's 100 games:**
-   Pull from Tomorrow, Aetherize, Launch Mishap, Syphon Flesh, Warstorm Surge, Mana Geyser,
-   Unexpected Windfall, Rishkar's Expertise, Shamanic Revelation, Tamiyo's Safekeeping.
-   Its code has a rule that never casts protection spells, and some of the others may just be
-   rare or expensive. I did not diagnose each one.
-4. **Rules layers are simplified** to types, then abilities, then power/toughness. Unusual interactions between continuous effects could come out wrong.
-5. **No undo** for a move once it's confirmed, only cancel while you're still choosing.
-6. **No sound.**
+1. **Local play against computers.** There is no network play or several human seats in the menu. Physical mode and Avatar's menu use two players.
+2. **The computer uses scoring rules.** It has responses, mana reservation and multiplayer scoring, but no general search of future turns. Wretched Ranks had the fewest wins in today's Commander sim.
+3. **Three spells were never cast in today's 100-game sim:** Thirst for Knowledge, Mutilate and Tamiyo's Safekeeping. This is a sample, not proof that they cannot be cast. Protection responses now exist in the AI and have scenario tests; the old blanket claim that protection is never cast is no longer true.
+4. **Rules layers are simplified** to types, then abilities, then power/toughness. Unusual continuous effects can interact incorrectly.
+5. **Undo stops at a commit.** Passing priority, computer actions, confirmed attackers or blockers, mulligans, random or hidden information, and physical-table instructions can clear the undo buffer. It is not an unrestricted rewind.
+6. **Auto-pass still skips some response windows.** Without stops or Full Control, digital mode can pass upkeep, draw, main phases and beginning of combat even with a legal instant. Physical caution also depends on open mana or a known response. Set phase stops or use Full Control when needed.
+7. **Sound needs browser audio support and a click or key press.** Headless sound checks do not prove that it is audible.
+8. **Saves depend on prompt order.** Existing fixtures pass, but arbitrary older saves are not all covered. Trigger ordering is gated at `cfg.v >= 2`; damage splitting and waterbending choices are gated at `cfg.v >= 3`.
 
 ## Not verified
 
-- The live page: my test browser isn't signed in to claude.ai, so all interface testing was on the local copy.
-- The 1.9x hover with a real mouse: I applied the same style directly and measured it at 1366x650, and it stayed on screen.
-- Phone layout past the start of a game.
-- Stats saving to your account on the live page. I tested a database write, read and delete separately, not a full game being logged.
+- Browser interactions were not run today: menus, card art loading, click selections, tooltips, hotkeys, undo controls, phase stops, Full Control and the card simulator screen.
+- The live interface was not exercised today. The local/live match above comes from comparing the published files with this folder, not from playing on the live page.
+- Hover placement with a real mouse. The code now uses a default scale of 2.4 and a scale of 1.9 on screens up to 900 pixels wide; the earlier hover measurement does not verify this layout.
+- Phone layout past the start of a game, including multiplayer tables.
+- Sound audibility, animation timing and reduced-motion behaviour in a browser.
+- A full game saving stats to an account on the live page, including deletion and reset. Local storage and account sync are present in code.
+- Bug-report form submission and clipboard fallback.
+- Accuracy of every card explanation, rules interaction and stored Avatar matchup result. The existing reports were not regenerated today.
 
 ## Where things live
 
-| File | What it controls |
+| File or group | What it controls |
 |---|---|
-| `index.html` | Layout, colours, sizes, hover zoom |
-| `js/ui.js` | Menus, table, stats screen |
-| `js/engine.js` | Rules |
-| `js/cards.js` | Card behaviour |
-| `js/ai.js` | Computer player |
-| `data/decks.json` | Deck lists |
-| `tools/test.mjs`, `tools/sim.mjs` | Tests and simulations |
+| `index.html` | Layout, colours, sizes, hover zoom and page script loading |
+| `js/ui.js` | Set and mode menus, table controls, saves, stats, matchups, simulator screen and bug reports |
+| `js/engine.js` | Rules, prompts, zones, combat, multiplayer and commit tracking |
+| `js/cards.js` | Foundations card behaviour and tokens |
+| `js/ai.js` | Computer decisions, spell scoring, responses, mana reservation and combat |
+| `js/anim.js` | Event order and timing for displayed computer actions |
+| `js/arena.js` | Arena card behaviour and tokens |
+| `js/avatar.js` | Avatar card behaviour, tokens and deck lookup |
+| `js/explain.js` | Card explanations, mana sentences and keyword glossary |
+| `js/lab.js` | Card-demo setup, decisions and narration |
+| `js/policy.js` | Auto-pass decisions and reasons a play, attack or block is unavailable |
+| `js/sound.js` | Synthesized table sounds, mute and volume |
+| `js/undo.js` | Replay loading, answer checkpoints, undo and manual corrections |
+| `data/` | Foundations deck lists and oracle data; Arena decks and image bundles; Avatar packs, images and stored matchups |
+| `tools/` | Parse checks, scenarios, fuzz, invariants, simulations, AI comparisons, replay fixtures, matchup matrices and reports, data/image builders and fetchers, local serving and browser helpers |
+| `reports/` | Stored Avatar matchup matrix JSON and standalone/page HTML reports |
