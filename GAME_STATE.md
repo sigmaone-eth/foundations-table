@@ -1,7 +1,7 @@
 # Foundations Table: current state
 
 Checked 2026-11-10 against the code in this folder.
-Local folder matches the live artifact (version 42, published 2026-11-18).
+Live artifact is version 42 (published 2026-11-18). Branch `delegate/foundations-matchups` adds a Foundations Deck matchups screen that is not published yet.
 Link: https://claude.ai/artifact/KgGbtThn6JWzMa5GvxzXuh
 
 ## What works
@@ -18,6 +18,7 @@ These features are present in the code. Headless checks are listed below; browse
 - Play a physical deck against a virtual opponent, report plays, follow table instructions and correct life, hand, library and land counts.
 - Play Foundations or Arena with two, three or four players in virtual, watch or batch mode; choose opponents for attacks and targets, and keep watching after elimination.
 - Run batches and compare decks or tables; Avatar also has pack rankings and a stored Pack matchups screen.
+- Foundations has a stored Deck matchups screen (button on the deck menu, plus a win-rate panel under each seat in two-player mode): 1,000 two-player AI-vs-AI games per pairing, 10,000 in all. Regenerate with `node tools/matrix.mjs foundations 1000 tasks/fnd-matrix.json` then `node tools/foundations-matchups.mjs tasks/fnd-matrix.json data/foundations-matchups.js` (about 2 minutes).
 - Card simulator: search a deck, pick a card and watch a short demonstration with a written play-by-play.
 
 **Rules and controls**
@@ -162,6 +163,6 @@ These numbers measure how well the computer pilots each deck, not how good the r
 | `js/policy.js` | Auto-pass decisions and reasons a play, attack or block is unavailable |
 | `js/sound.js` | Synthesized table sounds, mute and volume |
 | `js/undo.js` | Replay loading, answer checkpoints, undo and manual corrections |
-| `data/` | Foundations deck lists and oracle data; Arena decks and image bundles; Avatar packs, images and stored matchups |
+| `data/` | Foundations deck lists and oracle data; Arena decks and image bundles; Avatar packs, images and stored matchups; stored Foundations matchups (`foundations-matchups.js`) |
 | `tools/` | Parse checks, scenarios, fuzz, invariants, simulations, AI comparisons, replay fixtures, matchup matrices and reports, data/image builders and fetchers, local serving and browser helpers |
 | `reports/` | Stored Avatar matchup matrix JSON and standalone/page HTML reports |

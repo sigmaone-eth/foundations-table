@@ -146,6 +146,21 @@
     const vs = o < 0 ? '' : o === i ? `<div class="mustat"><span>Against ${other}</span><b>Same deck</b><small>Mirror matches were not simulated</small></div>` : `<div class="mustat"><span>Against ${other}</span><b class="${row[o] >= 50 ? 'up' : 'down'}">${pc(row[o])}</b><small>wins against ${nm(o)}</small></div>`;
     return `<div class="mupanel"><div class="mustat"><span>Overall win rate</span><b>${pc(M.deckRate[i])}</b><small>${ordinal(rank)} best of 45 two-pack decks</small></div>${vs}<div class="mustat"><span>Easiest opponent</span><b class="up">${pc(row[best])}</b><small>wins against ${nm(best)}</small></div><div class="mustat"><span>Hardest opponent</span><b class="down">${pc(row[worst])}</b><small>wins against ${nm(worst)}</small></div><p class="fineprint">From ${M.totals.games.toLocaleString()} simulated games, computer against computer, ${M.n} per matchup. <button class="linkbtn" id="matchups">See all pack matchups</button></p></div>`;
   }
+  // Simulated results for the Foundations deck a seat picked (data/foundations-matchups.js, from tools/foundations-matchups.mjs).
+  function fndPanel(seat) {
+    const M = window.MTG_FND_MATCHUPS;
+    if (!M || S.set === 'avatar' || arenaSet() || multiOn()) return '';
+    const i = M.decks.indexOf(curDecks()[seat]);
+    if (i < 0) return '';
+    const pc = v => Math.round(v) + '%', nm = k => esc(deckNameOf(M.decks[k]));
+    const row = M.W[i]; let best = -1, worst = -1;
+    row.forEach((v, j) => { if (v === null) return; if (best < 0 || v > row[best]) best = j; if (worst < 0 || v < row[worst]) worst = j; });
+    const rank = 1 + M.deckRate.filter(v => v > M.deckRate[i]).length;
+    const o = S.mode === 'lab' ? -1 : M.decks.indexOf(curDecks()[1 - seat]);
+    const other = seat === 0 ? (S.mode === 'watch' || S.mode === 'batch' ? 'Deck B' : 'the computer') : (S.mode === 'watch' || S.mode === 'batch' ? 'Deck A' : 'your deck');
+    const vs = o < 0 ? '' : o === i ? `<div class="mustat"><span>Against ${other}</span><b>Same deck</b><small>Mirror matches were not simulated</small></div>` : `<div class="mustat"><span>Against ${other}</span><b class="${row[o] >= 50 ? 'up' : 'down'}">${pc(row[o])}</b><small>wins against ${nm(o)}</small></div>`;
+    return `<div class="mupanel"><div class="mustat"><span>Overall win rate</span><b>${pc(M.deckRate[i])}</b><small>${ordinal(rank)} best of ${M.decks.length} decks</small></div>${vs}<div class="mustat"><span>Easiest opponent</span><b class="${row[best] >= 50 ? 'up' : 'down'}">${pc(row[best])}</b><small>wins against ${nm(best)}</small></div><div class="mustat"><span>Hardest opponent</span><b class="${row[worst] >= 50 ? 'up' : 'down'}">${pc(row[worst])}</b><small>wins against ${nm(worst)}</small></div><p class="fineprint">From ${M.totals.games.toLocaleString()} simulated two-player games, computer against computer, ${M.n} per matchup. <button class="linkbtn" id="fndmatchups">See all deck matchups</button></p></div>`;
+  }
   function randomPacks() { const ids = packIds(), a = ids[Math.floor(Math.random() * ids.length)]; let b = a; while (b === a) b = ids[Math.floor(Math.random() * ids.length)]; return [a, b]; }
 
   // ---------- Menu ----------
@@ -187,10 +202,10 @@
       ? [['mono', 'Single color'], ['duo', 'Two colors']].map(([grp, t]) => `<div class="arenagrp"><h4>${t}</h4><div class="decks">${deckIds().filter(id => MTG_ARENA[id].group === grp).map(id => deckBtn(id, s)).join('')}</div></div>`).join('')
       : `<div class="decks">${deckIds().map(id => deckBtn(id, s)).join('')}</div>`;
     app.innerHTML = `<div class="menu"><div class="menu-inner">
-      <div class="brand"><div class="brandtop"><h1>${avatar ? 'Avatar Beginner Box' : arenaSet() ? 'MTG Arena starter decks' : 'Foundations Commander'}</h1><div class="brandbtns"><button class="ghost" id="setback">Change set</button>${avatar && window.MTG_MATCHUPS ? '<button class="ghost" id="matchups">Pack matchups</button>' : ''}<button class="ghost" id="snd">${soundLabel()}</button><button class="ghost" id="stats">My stats (${Stats.list.length})</button></div></div><p>${avatar ? 'There are two packs of each color. Each player picks any two, which shuffle into one 40-card deck, and starts at 20 life.' : arenaSet() ? 'The fifteen 60-card starter decks from MTG Arena: five single-color decks and ten two-color decks. Each player starts at 20 life.' : 'All five Foundations Commander decks with full 100-card lists, played under Commander rules for two to four players: 40 life, the command zone, commander tax and 21 commander damage.'}</p></div>
+      <div class="brand"><div class="brandtop"><h1>${avatar ? 'Avatar Beginner Box' : arenaSet() ? 'MTG Arena starter decks' : 'Foundations Commander'}</h1><div class="brandbtns"><button class="ghost" id="setback">Change set</button>${avatar && window.MTG_MATCHUPS ? '<button class="ghost" id="matchups">Pack matchups</button>' : ''}${!avatar && !arenaSet() && window.MTG_FND_MATCHUPS ? '<button class="ghost" id="fndmatchups">Deck matchups</button>' : ''}<button class="ghost" id="snd">${soundLabel()}</button><button class="ghost" id="stats">My stats (${Stats.list.length})</button></div></div><p>${avatar ? 'There are two packs of each color. Each player picks any two, which shuffle into one 40-card deck, and starts at 20 life.' : arenaSet() ? 'The fifteen 60-card starter decks from MTG Arena: five single-color decks and ten two-color decks. Each player starts at 20 life.' : 'All five Foundations Commander decks with full 100-card lists, played under Commander rules for two to four players: 40 life, the command zone, commander tax and 21 commander damage.'}</p></div>
       <div class="modes">${MODES.map(m => `<button class="mode ${S.mode === m.id ? 'on' : ''}" data-mode="${m.id}" aria-pressed="${S.mode === m.id}"><b>${m.t}</b><span>${m.d}</span></button>`).join('')}</div>
       ${!avatar && ['digital', 'watch', 'batch'].includes(S.mode) ? `<div class="playersrow"><span>Players</span><div class="tabs">${[[2, 'Two'], [3, 'Three'], [4, 'Four']].map(([n, t]) => `<button class="${S.players === n ? 'on' : ''}" data-players="${n}" aria-pressed="${S.players === n}">${t}</button>`).join('')}</div>${multiOn() ? `<small>Pick a deck for every seat below. A deck can sit at more than one seat.</small><button class="ghost" id="randDecks" style="padding:5px 10px;font-size:13px">${S.mode === 'digital' ? 'Random computer decks' : 'Random decks'}</button>` : ''}</div>` : ''}
-      <div class="seats">${avatar ? seats.map(s => jumpSeat(s, seatLabel[s].replace('Your physical deck', 'Your real packs').replace('Your deck', 'Your packs').replace('Computer plays', 'Computer packs'))).join('') : seats.map(s => `<div class="seat-row"><h3>${seatLabel[s]}<small>${esc(deckNameOf(curDecks()[s]))}</small></h3>${deckRows(s)}</div>`).join('')}</div>
+      <div class="seats">${avatar ? seats.map(s => jumpSeat(s, seatLabel[s].replace('Your physical deck', 'Your real packs').replace('Your deck', 'Your packs').replace('Computer plays', 'Computer packs'))).join('') : seats.map(s => `<div class="seat-row"><h3>${seatLabel[s]}<small>${esc(deckNameOf(curDecks()[s]))}</small></h3>${deckRows(s)}${fndPanel(s)}</div>`).join('')}</div>
       ${S.mode === 'batch' ? `<div class="simbox" id="simbox"><div class="start-row"><label>Games <input id="simN" type="number" min="10" max="2000" value="${S.simN || 100}" style="width:90px"></label><button class="cta" id="simGo" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? 'Pick two packs for each deck' : multiOn() ? `Run this ${simIds.length}-player table` : `Run ${esc(deckNameOf(simIds[0]))} vs ${esc(deckNameOf(simIds[1]))}`}</button>${multiOn() && arenaSet() ? '' : `<button class="ghost" id="simAll">${avatar ? 'Rank all 45 pack pairs' : arenaSet() ? 'Rank all 15 decks' : multiOn() ? `Run every ${S.players}-deck table (${tablesOf(S.players).length})` : 'Run all ten pairings'}</button>`}</div>${multiOn() ? '<p class="fineprint" style="margin:0">Seats rotate every game, so each deck sits in each position equally. Every table is a different set of decks.</p>' : ''}${arenaSet() && !multiOn() ? '<p class="fineprint" style="margin:0">Ranking plays each of the 15 decks against random other decks, the number of games above each.</p>' : ''}${avatar ? '<p class="fineprint" style="margin:0">Ranking plays each of the 45 two-pack decks against random other pairs, the number of games above each. 100 games each takes about three minutes.</p>' : ''}<div class="sim-wrap" id="simOut">${(avatar ? S.simHtmlA : multiOn() ? S.simHtmlM : arenaSet() ? S.simHtmlR : S.simHtml) || '<span style="color:var(--ink-2)">Results appear here. A hundred games take a few seconds.</span>'}</div></div>` : `<div class="start-row"><button class="cta" id="go" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? (lab ? 'Pick two packs' : 'Pick two packs for each player') : lab ? 'Open the simulator' : S.mode === 'watch' ? 'Start the match' : 'Start the game'}</button>${saved ? `<button class="ghost" id="resume">Resume ${esc(saved.label || 'saved game')}</button>` : ''}</div>`}
       <p class="fineprint">Unofficial fan project for personal play. Card names, text and images belong to Wizards of the Coast. Card data and images come from Scryfall. Not affiliated with or endorsed by Wizards of the Coast.</p>
     </div></div>`;
@@ -205,6 +220,7 @@
       if (e.target.id === 'randDecks') { if (S.mode !== 'digital') { const all = deckIds(); curDecks()[0] = all[Math.floor(Math.random() * all.length)]; } randomComputerDecks(); return menu(); }
       if (e.target.id === 'setback') return intro();
       if (e.target.id === 'matchups') return matchupScreen();
+      if (e.target.id === 'fndmatchups') return fndMatchupScreen();
       if (e.target.id === 'stats') return statsScreen();
       if (e.target.id === 'snd') return toggleMute();
       if (e.target.id === 'go') return ready && (lab ? labStart() : startGame());
@@ -332,6 +348,47 @@
       if (e.target.id === 'back') return menu();
       const td = e.target.closest('#muall td.muc[data-i]');
       if (td) { pinned = td; showCell(td); setPick(+td.dataset.i, +td.dataset.j); }
+    };
+  }
+  // ---------- Deck matchups (Foundations) ----------
+  // Results of tools/matrix.mjs foundations: every deck against every other, two players, computer vs computer.
+  function fndMatchupScreen() {
+    const M = window.MTG_FND_MATCHUPS;
+    S.screen = 'matchups'; hideZoom(); hideSpot();
+    if (!M) { app.innerHTML = `<div class="menu"><div class="menu-inner"><div class="brandtop"><div class="brand"><h1>Deck matchups</h1><p>The matchup results did not load. Reload the page to try again.</p></div><button class="ghost" id="back">Back</button></div></div></div>`; app.onclick = e => { if (e.target.id === 'back') menu(); }; return; }
+    const D = M.decks, T = M.totals;
+    const pc = v => (v === null || v === undefined ? '–' : v.toFixed(1) + '%');
+    const pip = d => `<span class="mupip" style="background:var(--${DECK_COLOR[d] || 'C'})"></span>`;
+    const nm = d => esc(deckNameOf(d));
+    const heat = v => { if (v === null) return ''; const t = Math.max(-1, Math.min(1, (v - 50) / 25)); return `background:color-mix(in srgb, ${t >= 0 ? 'var(--ok)' : 'var(--bad)'} ${Math.round(Math.abs(t) * 70)}%, var(--felt-2))`; };
+    const order = D.map((d, i) => i).sort((a, b) => M.deckRate[b] - M.deckRate[a]);
+    const mine = S.decks.slice(0, 2).map(id => D.indexOf(id));
+    const sel = mine[0] >= 0 && mine[1] >= 0 && mine[0] !== mine[1] ? mine : [order[0], order[order.length - 1]];
+    S.muPick = sel;
+    const tile = (b, s) => `<div class="tile"><span>${s}</span><b>${b}</b></div>`;
+    const opts = v => order.map(i => `<option value="${i}" ${i === v ? 'selected' : ''}>${nm(D[i])}</option>`).join('');
+    const lookup = () => {
+      const [a, b] = S.muPick;
+      if (a === b) return '<span class="fineprint">Pick two different decks. Mirror matches were not simulated.</span>';
+      return `<div>${pip(D[a])}<b>${nm(D[a])}</b> wins <b class="mubig">${pc(M.W[a][b])}</b> against ${pip(D[b])}<b>${nm(D[b])}</b></div><div class="fineprint">Overall: ${nm(D[a])} ${pc(M.deckRate[a])}, ${nm(D[b])} ${pc(M.deckRate[b])}. Based on ${M.n} games, so the number can move by about ±${Math.round(100 / Math.sqrt(M.n))} points by chance.</div>`;
+    };
+    const bars = order.map(i => `<div class="mubar"><span>${pip(D[i])}${nm(D[i])}</span><span class="mutrack"><span style="width:${M.deckRate[i]}%;background:var(--${DECK_COLOR[D[i]] || 'C'})"></span><i></i></span><b>${pc(M.deckRate[i])}</b></div>`).join('');
+    const grid = `<thead><tr><th></th>${order.map(j => `<th class="mucol" data-col="${j}"><div>${nm(D[j])}</div></th>`).join('')}</tr></thead><tbody>${order.map(i => `<tr><th class="murow" data-row="${i}">${pip(D[i])}${nm(D[i])}</th>${order.map(j => (i === j ? '<td class="muc self"></td>' : `<td class="muc fnd" data-i="${i}" data-j="${j}" style="${heat(M.W[i][j])}">${Math.round(M.W[i][j])}</td>`)).join('')}</tr>`).join('')}</tbody>`;
+    app.innerHTML = `<div class="menu"><div class="menu-inner mu">
+      <div class="brandtop"><div class="brand"><h1>Deck matchups</h1><p>Each of the five Foundations Commander decks played every other one head to head, ${M.n} games per matchup, computer against computer at 40 life, taking turns going first.</p></div><button class="ghost" id="back">Back to decks</button></div>
+      <div class="tiles">${tile(T.games.toLocaleString(), 'games played')}${tile(T.pairings, 'matchups')}${tile(pc(T.firstRate), 'wins for the player going first')}${tile(T.avgTurns, 'turns per game, both players')}${T.cmdRate !== undefined ? tile(pc(T.cmdRate), 'wins by commander damage') : ''}</div>
+      <div class="simbox"><h3>Look up a matchup</h3><div class="start-row"><select id="mua" aria-label="First deck">${opts(sel[0])}</select><span>vs</span><select id="mub" aria-label="Second deck">${opts(sel[1])}</select></div><div id="mulr">${lookup()}</div></div>
+      <div class="simbox"><h3>Decks</h3><p class="fineprint" style="margin:0">Each deck's average win rate against the other four. The line marks 50%.</p><div class="mubars">${bars}</div></div>
+      <div class="simbox"><h3>Every matchup</h3><p class="fineprint" style="margin:0">How often the deck on the left beats the deck on top, in percent. Green means the left deck usually wins, red means it usually loses. Tap a square to fill in the lookup at the top.</p><div class="sim-wrap"><table class="mugrid" id="muall">${grid}</table></div></div>
+      <p class="fineprint">The computer plays both sides, so these numbers measure how well it plays each deck as well as the deck itself. Draws (games still going at turn 60) count as half a win.${T.errors ? ` ${T.errors} games stopped on an error and were left out.` : ''}</p>
+    </div></div>`;
+    const setPick = (a, b) => { S.muPick = [a, b]; $('#mua').value = a; $('#mub').value = b; $('#mulr').innerHTML = lookup(); };
+    app.oncontextmenu = null; app.onmouseout = null; app.onmousemove = null; app.onmouseover = null; app.ontouchstart = null; app.ontouchend = null; app.ontouchmove = null;
+    app.onchange = e => { if (e.target.id === 'mua' || e.target.id === 'mub') setPick(+$('#mua').value, +$('#mub').value); };
+    app.onclick = e => {
+      if (e.target.id === 'back') return menu();
+      const td = e.target.closest('#muall td.muc[data-i]');
+      if (td) { $$('#muall .on').forEach(x => x.classList.remove('on')); td.classList.add('on'); setPick(+td.dataset.i, +td.dataset.j); }
     };
   }
   // Every set of n different Foundations decks.

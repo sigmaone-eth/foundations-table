@@ -1,0 +1,2 @@
+// Simulated Foundations Commander matchups, written by tools/foundations-matchups.mjs.
+window.MTG_FND_MATCHUPS = {"n":1000,"decks":["calling-all-angels","keen-engineering","wretched-ranks","reign-of-dragons","tramplesaurus-rex"],"W":[[null,77.9,85.6,69.3,45.7],[22.1,null,67.3,46.3,24.5],[14.4,32.7,null,31.9,19.5],[30.7,53.7,68.1,null,22.7],[54.3,75.5,80.5,77.3,null]],"deckRate":[69.6,40,24.6,43.8,71.9],"totals":{"games":10000,"pairings":10,"firstRate":54.1,"drawRate":0,"avgTurns":16.7,"cmdRate":11.4,"errors":0}};
