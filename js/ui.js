@@ -195,7 +195,7 @@
       }
       const d = MTG_DECKS[id];
       return `<button class="deck ${on ? 'on' : ''}" style="--deck:var(--${DECK_COLOR[id]})" data-deck="${id}" data-seat="${seat}" aria-pressed="${on}">
-        <img src="${imgOf(d.commander)}" alt="" loading="lazy"><div class="meta"><b>${esc(d.name)}</b><span>${esc(d.commander)}</span><span>${DECK_BLURB[id]}</span></div></button>`;
+        <img src="${imgOf(d.commander)}" alt="" loading="lazy"><div class="meta"><b>${esc(d.name)}</b><span class="deckcol"><span class="mana m${DECK_COLOR[id]}">${DECK_COLOR[id]}</span> ${esc(d.commander)}</span><span>${DECK_BLURB[id]}</span></div></button>`;
     };
     // Arena decks come in two groups: one color and two colors.
     const deckRows = s => arenaSet()
