@@ -12,7 +12,7 @@
   --felt: #12141c; --felt-2: #1a1d28; --panel: #20242f; --panel-2: #2b3040; --line: #3a4052;
   --ink: #eef0f5; --ink-2: #a9aebd; --ink-3: #737a8c;
   --go: #e9b949; --go-ink: #241a02; --target: #5fd0ff; --attack: #ff6a4d; --block: #6fb7ff; --ok: #63d48b; --bad: #ff4d4d;
-  --W: #e8dfb6; --U: #4f9fe6; --B: #a06fd0; --R: #e8453a; --G: #54b56c; --C: #b7bcc9;
+  --W: #e8dfb6; --U: #4f9fe6; --B: #18171d; --R: #e8453a; --G: #54b56c; --C: #b7bcc9;
   --me: var(--B); --them: var(--R);
   --display: "Spectral SC", Georgia, serif; --ui: "Barlow", system-ui, sans-serif; --num: "Barlow Condensed", "Barlow", system-ui, sans-serif;
   --cw: clamp(64px, 24vh, 230px); --hw: clamp(92px, 18vh, 210px); --peek: calc(var(--hw) * 0.585); --play: #35b8ff;
@@ -441,6 +441,12 @@ button.ztile:hover { border-color: var(--ink-2); }
 .adj .ctl { display: flex; gap: 4px; align-items: center; }
 .adj .ctl b { min-width: 34px; text-align: center; font: 700 18px var(--num); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .card, .hand .card { transition: none; } .float, .card.dmg-flash, .avatar.thinking .face, .avatar.hit .orb, .avatar.heal .orb, .cmdpill.hot, .banner, .summary { animation: none; } }
+/* Black is near-black: dots and pips get a light ring so they show on the dark table, and a black deck's borders, glows and text use silver. */
+.mana, .mupip { box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+.mB { color: #eceaf2; }
+[style*="--deck:var(--B)"] { --deck: #cfccd8 !important; }
+[style*="--seat:var(--B)"] { --seat: #cfccd8 !important; }
+.mutrack span[style*="var(--B)"] { box-shadow: inset 0 0 0 1px #8d8a98; }
 *, *::before, *::after { box-sizing: border-box; }
 </style>
 <div id="app"></div>
