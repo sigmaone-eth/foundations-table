@@ -1104,7 +1104,7 @@
   // Reports go to a Google Form the owner made: its pre-filled link, with the answer swapped for the report.
   // Empty until that link is set, and then Send copies the report instead.
   const BUG_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSc8OJL-czwrKwPlx4472pNTgT-n0rdCT81TJQnSdwtQwNfRjQ/viewform?usp=pp_url&entry.1364707883=test';
-  const BUILD = '2026-11-04';
+  const BUILD = '2026-11-18';
   function bugContext() {
     const g = G.g, p = g.players;
     const seats = p.map((x, i) => `${i === G.me && !isWatch() ? 'You' : x.name} (${x.deckName}, ${x.life} life${x.out ? ', out' : ''})`).join('; ');
