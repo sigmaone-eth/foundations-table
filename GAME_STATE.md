@@ -1,7 +1,7 @@
 # Foundations Table: current state
 
 Checked 2026-11-10 against the code in this folder.
-Live artifact is version 42 (published 2026-11-18). Branch `delegate/foundations-matchups` adds a Foundations Deck matchups screen that is not published yet.
+Local folder matches the live artifact (version 43, published 2026-11-18).
 Link: https://claude.ai/artifact/KgGbtThn6JWzMa5GvxzXuh
 
 ## What works
