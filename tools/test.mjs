@@ -277,6 +277,28 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   let atk3 = null; t3.run(g3.combatPhase(), d => { if (d.kind === 'attackers') { atk3 = d; return []; } });
   check('Attack tax allows the attack with mana up', atk3.check([a3.id]) === true);
 }
+{ // MustAttack never obliges a player to pay Propaganda, even with mana available.
+  for (const lands of [0, 2]) {
+    const t = new T(), g = t.g;
+    const a = t.put(0, 'Darksteel Juggernaut'); t.put(1, 'Propaganda'); t.lands(0, 'Swamp', lands);
+    let asked = 0, declared = null;
+    t.run(g.combatPhase(), d => {
+      if (d.kind === 'attackers') {
+        asked++;
+        check(`MustAttack tax (${lands} mana): no required attackers`, d.must.length === 0 && d.options.includes(a.id));
+        check(`MustAttack tax (${lands} mana): declining is legal`, d.check([]) && d.check([a.id]) === (lands === 2));
+        return [];
+      }
+      if (d.kind === 'priority' && g.phase === 'endcombat') declared = g.combat.declared;
+    });
+    check(`MustAttack tax (${lands} mana): combat finishes without attackers`, asked === 1 && declared?.length === 0 && g.phase === 'endcombat' && g.combat === null && !a.tapped && g.players[1].life === 40);
+    check(`MustAttack tax (${lands} mana): no mana spent`, g.mine(0, o => g.isT(o, 'Land')).every(o => !o.tapped));
+  }
+  const t = new T(), g = t.g, a = t.put(0, 'Darksteel Juggernaut');
+  let must = [];
+  t.run(g.combatPhase(), d => { if (d.kind === 'attackers') { must = d.must; return []; } });
+  check('MustAttack without tax remains required and enforced', must.includes(a.id) && a.tapped && g.players[1].life === 39);
+}
 { // Trigger order: new games only, humans only, different triggers only
   const nop = function* () {};
   const make = (v, kinds) => { const t = new T(); t.g.cfg.v = v; t.g.players[0].kind = kinds; const s = t.put(0, 'Gravecrawler'), s2 = t.put(0, 'Death Baron'), s3 = t.put(0, 'Lord of the Accursed'); t.g.pending = [{ trig: { text: 'A', run: nop }, src: s, controller: 0, ev: {} }, { trig: { text: 'B', run: nop }, src: s2, controller: 0, ev: {} }, { trig: { text: 'C', run: nop }, src: s3, controller: 0, ev: {} }]; return t; };
@@ -896,6 +918,25 @@ const lifes = g => g.players.map(p => p.life);
   const t2 = new T4(), g2 = t2.g; t2.put(2, 'Propaganda'); t2.put(0, 'Foundry Inspector');
   const ans = AI.decide(g2, { kind: 'attackers', player: 0, options: g2.creatures(0).map(o => o.id), must: [], defenders: [1, 2, 3], defender: 1, taxBy: { 1: 0, 2: 2, 3: 0 }, tax: 0, mana: 0 });
   check('AI 4P: with no mana, attacks around Propaganda', ans.length === 1 && ans[0][1] !== 2, ans);
+}
+{ // MustAttack with a free defender remains required; only a taxed survivor makes it optional.
+  for (const onlyTaxed of [false, true]) {
+    const t = new T4(), g = t.g;
+    const a = t.put(0, 'Darksteel Juggernaut'); t.put(1, 'Propaganda');
+    if (onlyTaxed) for (const q of [2, 3]) g.players[q].out = { turn: 1 };
+    let asked = 0, declared = null;
+    t.run(g.combatPhase(), d => {
+      if (d.kind === 'attackers') {
+        asked++;
+        check(`4P MustAttack (only taxed: ${onlyTaxed}): requirements follow free defenders`, onlyTaxed ? d.must.length === 0 : d.must.length === 1 && d.must[0] === a.id);
+        check(`4P MustAttack (only taxed: ${onlyTaxed}): taxed attack unaffordable`, !d.check([[a.id, 1]]) && d.check([]));
+        if (!onlyTaxed) check('4P MustAttack: free defender needs no mana', d.check([[a.id, 2]]));
+        return onlyTaxed ? [] : [[a.id, 2]];
+      }
+      if (d.kind === 'priority' && g.phase === 'endcombat') declared = g.combat.declared;
+    });
+    check(`4P MustAttack (only taxed: ${onlyTaxed}): combat completes`, asked === 1 && g.phase === 'endcombat' && g.combat === null && declared?.length === (onlyTaxed ? 0 : 1) && g.players[1].life === 40 && g.players[2].life === (onlyTaxed ? 40 : 39));
+  }
 }
 // The attacking player splits damage among several blockers (new games only; old saves keep the automatic split).
 {

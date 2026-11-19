@@ -762,7 +762,7 @@
   }
   function onDecision(d) {
     G.picks = []; G.pending = null; G.attackSet = new Set(); G.atkTo = new Map(); G.blocks = [];
-    if (d.kind === 'attackers') G.attackSet = new Set(d.must);
+    if (d.kind === 'attackers') seedAttackers(d);
     if (d.kind === 'choose' || d.kind === 'number') {
       const inline = d.kind === 'choose' && !d.confirm && !d.cards && d.options.every(o => o.player !== undefined || (o.obj && G.g.obj(o.obj).zone === 'bf')) && d.options.some(o => o.obj || o.player !== undefined);
       if (!inline) openChoiceModal(d);
@@ -784,12 +784,12 @@
   // Selections not yet confirmed are the most recent thing to take back.
   function undoSelection() {
     const d = G.dec;
-    if (d.kind === 'attackers') { const extra = [...G.attackSet].filter(id => !d.must.includes(id)); if (!extra.length) return false; G.attackSet.delete(extra[extra.length - 1]); return true; }
+    if (d.kind === 'attackers') { const extra = [...G.attackSet].filter(canDeselectAttacker); if (!extra.length) return false; const id = extra[extra.length - 1]; G.attackSet.delete(id); G.atkTo.delete(id); return true; }
     if (d.kind === 'blocks') { if (G.pending) { G.pending = null; return true; } if (!G.blocks.length) return false; G.blocks.pop(); return true; }
     if (d.kind === 'choose' && G.picks.length) { G.picks.pop(); if ($('#mbg')) openChoiceModal(d); return true; }
     return false;
   }
-  const canUndo = () => { const d = G.dec; if (!d || isWatch()) return false; return G.undo.length > 0 || (d.kind === 'attackers' && [...G.attackSet].some(id => !d.must.includes(id))) || (d.kind === 'blocks' && (G.pending || G.blocks.length > 0)) || (d.kind === 'choose' && G.picks.length > 0); };
+  const canUndo = () => { const d = G.dec; if (!d || isWatch()) return false; return G.undo.length > 0 || (d.kind === 'attackers' && [...G.attackSet].some(canDeselectAttacker)) || (d.kind === 'blocks' && (G.pending || G.blocks.length > 0)) || (d.kind === 'choose' && G.picks.length > 0); };
   function undoStep() {
     if (!G.dec || isWatch()) return;
     if (undoSelection()) return render();
@@ -937,7 +937,7 @@
       case 'hotkeys': modal(`<h2>Hotkeys</h2><div class="adj"><div>Space</div><div>Pass priority</div><div>Enter</div><div>Pass until the computer acts</div><div>Shift+Enter</div><div>Pass the turn (stops still apply)</div><div>Ctrl</div><div>Full Control until you next pass</div><div>Ctrl+Shift</div><div>Full Control until toggled</div><div>Q, Q</div><div>Tap all your lands</div><div>Z</div><div>Undo</div><div>M</div><div>Sound on or off</div><div>Esc</div><div>Stop passing</div></div><div class="row-btns"><button class="btn main" data-close>Close</button></div>`); break;
       case 'confirmPicks': submitPicks(); break;
       case 'attackAll': { const to = focusPid(); for (const id of d.options) if (!G.attackSet.has(id)) { G.attackSet.add(id); G.atkTo.set(id, to); } render(); break; }
-      case 'attackNone': G.attackSet = new Set(d.must); G.atkTo = new Map(); render(); break;
+      case 'attackNone': seedAttackers(d); render(); break;
       case 'attackGo': { const list = attackList(); if (d.check(list)) answer(list); break; }
       case 'watchRest': G.outSeen = true; render(); break;
       case 'blockGo': if (d.check(G.blocks)) answer(G.blocks.slice()); break;
@@ -1020,11 +1020,11 @@
       // Four players: a click aims the creature at the opponent on top; a second click takes it back.
       if (g.multi) {
         const to = focusPid();
-        if (G.attackSet.has(id)) { if ((G.atkTo.get(id) ?? to) !== to) G.atkTo.set(id, to); else if (!d.must.includes(id)) { G.attackSet.delete(id); G.atkTo.delete(id); } }
+        if (G.attackSet.has(id)) { if ((G.atkTo.get(id) ?? to) !== to) G.atkTo.set(id, to); else if (canDeselectAttacker(id)) { G.attackSet.delete(id); G.atkTo.delete(id); } }
         else { const pick = (members.find(x => !G.attackSet.has(x.id)) || o).id; G.attackSet.add(pick); G.atkTo.set(pick, to); }
         return render();
       }
-      if (G.attackSet.has(id)) { if (!d.must.includes(id)) G.attackSet.delete(id); }
+      if (G.attackSet.has(id)) { if (canDeselectAttacker(id)) G.attackSet.delete(id); }
       else { const free = members.find(x => !G.attackSet.has(x.id)); G.attackSet.add((free || o).id); }
       return render();
     }
@@ -1093,6 +1093,13 @@
   }
   // My chosen attackers as the engine takes them: bare ids with two players, [id, opponent] pairs with more.
   const attackList = () => { const to = G.g.multi ? focusPid() : null; return G.g.multi ? [...G.attackSet].map(id => [id, G.atkTo.get(id) ?? to]) : [...G.attackSet]; };
+  function seedAttackers(d) {
+    G.attackSet = new Set(d.must); G.atkTo = new Map();
+    const to = d.defenders.find(x => d.taxBy[x] === 0);
+    if (G.g.multi && to !== undefined) for (const id of d.must) G.atkTo.set(id, to);
+  }
+  // An unaffordable selection must remain editable, including its forced attackers.
+  const canDeselectAttacker = id => !G.dec.must.includes(id) || !G.dec.check(attackList());
   // ---------- Bug reports ----------
   // Reports go to a Google Form the owner made: its pre-filled link, with the answer swapped for the report.
   // Empty until that link is set, and then Send copies the report instead.

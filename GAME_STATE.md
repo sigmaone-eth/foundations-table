@@ -32,6 +32,7 @@ These features are present in the code. Headless checks are listed below; browse
 - Full Control holds priority and lets you tap payment sources individually or finish with auto-pay.
 - Auto-pass skips routine priority; physical mode can stop when you have a real hand and open mana.
 - Keyboard controls include Space to pass, Enter to pass until opponents act, Shift+Enter to pass the turn, Escape to stop passing, Ctrl for temporary Full Control, Ctrl+Shift to toggle it, Q twice to tap lands and M to mute.
+- "Attacks each combat if able" (Graaz, Darksteel Juggernaut) never forces paying an attack tax such as Propaganda (CR 508.1d): forced attackers are only required against an untaxed opponent, and an unaffordable selection can always be edited.
 - Concede ends your participation and records the result; multiplayer can continue without you.
 
 **Interface**

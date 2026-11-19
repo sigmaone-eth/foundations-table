@@ -1407,9 +1407,10 @@
       this.setPhase('attackers');
       const options = this.creatures(pid).filter(o => this.canAttack(o));
       if (options.length) {
-        const must = options.filter(o => this.has(o, 'MustAttack'));
         // taxBy: what each attacker pays, by the player it attacks. tax is that for the default defender.
         const taxBy = Object.fromEntries(defenders.map(d => [d, this.attackTax(pid, d)]));
+        // Attack requirements never require paying a cost, even when mana is available (CR 508.1d).
+        const must = options.filter(o => this.has(o, 'MustAttack') && defenders.some(d => taxBy[d] === 0));
         const tax = taxBy[opp] || 0, anyTax = defenders.some(d => taxBy[d] > 0);
         const defIn = x => (Array.isArray(x) && defenders.includes(x[1]) ? x[1] : opp);
         const costOf = list => list.reduce((n, x) => n + (taxBy[defIn(x)] || 0), 0);
