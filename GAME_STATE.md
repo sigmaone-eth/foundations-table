@@ -55,7 +55,8 @@ Commands ran on 2026-11-10. The sim numbers were reproduced exactly by a second,
 
 | Check | Result |
 |---|---|
-| Rules scenario checks | 335 passed, 0 failed |
+| Rules scenario checks | 373 passed, 0 failed (2026-12-04) |
+| v4 rules checks (`tools/test-v4.mjs`) | 124 passed, 0 failed (2026-12-04) |
 | Undo fuzz, digital / physical | 30 / 30 finished; 454 / 443 undos; 0 / 0 bad |
 | Avatar fuzz, digital / physical | 150 / 150 finished; 0 / 0 errors |
 | Simulator demos | 781 demos, 0 errors, 0 cards unused |
@@ -134,7 +135,7 @@ These numbers measure how well the computer pilots each deck, not how good the r
 6. **Auto-pass still skips some response windows.** Without stops or Full Control, digital mode can pass upkeep, draw, main phases and beginning of combat even with a legal instant. Physical caution also depends on open mana or a known response. Set phase stops or use Full Control when needed.
 7. **Sound needs browser audio support and a click or key press.** Headless sound checks do not prove that it is audible.
 8. **Saves depend on prompt order.** Existing fixtures pass, but arbitrary older saves are not all covered. Trigger ordering is gated at `cfg.v >= 2`; damage splitting and waterbending choices are gated at `cfg.v >= 3`; the 2026-12-04 audit fixes are gated at `cfg.v >= 4` (new games), and `tools/test-v4.mjs` checks both sides of each gate.
-9. **Open audit findings** (2026-12-04, three-model audit; reports in `tasks/`, gitignored): the active player leaving mid-turn skips the rest of the turn with spells still on the stack; abilities a permanent lost come back for its own death triggers; intervening-if conditions are checked only when the trigger is put on the stack, not again when it resolves; mulligans bottom cards before the keep decision and run one seat at a time; block requirements and costs (Prized Unicorn, Archangel of Tithes, Challenger Troll with menace) are not validated together; the monarch draw and steal skip the stack; extra costs are paid before mana with no rollback; Ilysian Caryatid's two mana can be different colors; Orb of Dragonkind and Earth Rumble need engine work; Arena and Avatar use Commander's free first mulligan (product call).
+9. **Audit findings fixed under `cfg.v >= 4`** (2026-12-04, three-model audit; reports in `tasks/`, gitignored): the active player leaving mid-turn no longer skips the rest of the turn; death triggers use last-known abilities; intervening-if conditions are rechecked on resolution; London mulligan with simultaneous decisions (the free first mulligan is kept in Commander, Arena and Avatar by owner decision); block requirements and costs are validated as a whole; the monarch draw and steal use the stack; additional costs are planned before mana and committed after; Ilysian Caryatid's two mana are one color; Orb of Dragonkind pays {1} for two Dragon-only mana; Earth Rumble earthbends, then a reflexive fight trigger. Older saves (`v < 4`) keep the old behaviour.
 
 ## Not verified
 
