@@ -371,9 +371,13 @@
     // Not dying comes first: throw the cheapest bodies in front of whatever is left.
     const damageNow = () => order.reduce((n, a) => n + duel(g, a, blockedBy.get(a) || []).through, 0);
     const lethalNow = () => damageNow() >= life || order.some(a => a.commander && duel(g, a, blockedBy.get(a) || []).through >= effectiveLife(g, pid, a));
+    const canChump = x => {
+      if (blockedBy.has(x)) return false;
+      if (g.cfg.v >= 4 && g.has(x, 'Menace') && g.noGangBlocks(x)) return false;
+      return avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1);
+    };
     for (let guard = 0; guard < 40 && lethalNow(); guard++) {
-      const a = order.filter(x => !blockedBy.has(x) && !g.has(x, 'Trample')).find(x => avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1))
-        || order.filter(x => !blockedBy.has(x)).find(x => avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1));
+      const a = order.filter(x => !g.has(x, 'Trample')).find(canChump) || order.find(canChump);
       if (!a) break;
       const free = avail.filter(b => !used.has(b) && g.canBlock(b, a)).sort((x, y) => evalCreature(g, x) - evalCreature(g, y)).slice(0, g.has(a, 'Menace') ? 2 : 1);
       free.forEach(b => { used.add(b); pairs.push([b.id, a.id]); }); blockedBy.set(a, free);
@@ -536,10 +540,70 @@
     return boardValue(g, pid) + power(g, pid) * 0.5 + g.handSize(pid) * 0.6 + Math.max(0, p.life - 20) * 0.1;
   }
 
+  function chooseBlocksV4(g, dec, atks, avail) {
+    const pid = dec.player, tax = dec.blockTax || 0;
+    const lures = atks.filter(a => g.adef(a).lure);
+    const ok = pairs => !dec.check || dec.check(pairs);
+    const canAfford = n => !tax || !n || g.canPay(pid, { ...parseCost(''), g: n * tax });
+    const trimTax = blockedBy => {
+      const out = [];
+      for (const [a, bs] of blockedBy) if (canAfford(out.length + bs.length)) for (const b of bs) out.push([b.id, a.id]);
+      return out;
+    };
+    const scorePlan = pairs => {
+      const by = new Map(); for (const [b, a] of pairs) { const ao = g.obj(a); (by.get(ao) || (by.set(ao, []), by.get(ao))).push(g.obj(b)); }
+      const life = g.players[pid].life, lw = lifeWeight(life);
+      let s = 0, dmg = 0, cmdLethal = false;
+      for (const a of atks) {
+        const bs = by.get(a) || [], r = duel(g, a, bs);
+        dmg += r.through;
+        if (a.commander && r.through >= effectiveLife(g, pid, a)) cmdLethal = true;
+        s += (r.aDies ? evalCreature(g, a) : 0) - r.dead.reduce((n, o) => n + evalCreature(g, o), 0) - r.through * lw;
+      }
+      if (dmg >= life || cmdLethal) s -= 10000;
+      return s - pairs.length * tax * 0.4;
+    };
+    if (!lures.length) {
+      const { pairs, blockedBy } = planBlocks(g, pid, atks, avail, false);
+      const out = tax ? trimTax(blockedBy) : pairs;
+      return ok(out) ? out : [];
+    }
+    if (!tax) {
+      // Maximize lure requirements first (cheapest bodies first for single-blocker lures), then plan remaining blocks.
+      const cheap = avail.slice().sort((x, y) => evalCreature(g, x) - evalCreature(g, y));
+      const lurePairs = g.bestLureBlocks(cheap, lures);
+      const usedLure = new Set(lurePairs.map(([b]) => b)), lureSet = new Set(lures);
+      const restAvail = avail.filter(b => !usedLure.has(b.id)), restAtks = atks.filter(a => !lureSet.has(a));
+      const out = restAvail.length && restAtks.length ? [...lurePairs, ...planBlocks(g, pid, restAtks, restAvail, false).pairs] : lurePairs;
+      return ok(out) ? out : lurePairs;
+    }
+    const { blockedBy } = planBlocks(g, pid, atks, avail, false);
+    const base = trimTax(blockedBy);
+    if (ok(base)) return base;
+    const cands = [[]], lureIds = new Set(lures.map(a => a.id));
+    const onlyLure = base.filter(([, a]) => lureIds.has(a));
+    if (onlyLure.length && ok(onlyLure)) cands.push(onlyLure);
+    const reass = g.bestLureBlocks(base.map(([b]) => g.obj(b)), lures);
+    if (reass.length) {
+      const usedR = new Set(reass.map(([b]) => b)), kept = [];
+      for (const [a, bs] of blockedBy) {
+        if (lureIds.has(a.id) || bs.some(b => usedR.has(b.id))) continue;
+        if (canAfford(reass.length + kept.length + bs.length)) for (const b of bs) kept.push([b.id, a.id]);
+      }
+      const combo = [...reass, ...kept];
+      if (ok(combo)) cands.push(combo);
+      else if (ok(reass)) cands.push(reass);
+    }
+    let best = cands[0], bestS = scorePlan(best);
+    for (let i = 1; i < cands.length; i++) { const s = scorePlan(cands[i]); if (s > bestS) { bestS = s; best = cands[i]; } }
+    return best;
+  }
+
   function chooseBlocks(g, dec) {
     const pid = dec.player;
     const atks = dec.attackers.map(id => g.obj(id));
     const avail = dec.blockers.map(id => g.obj(id));
+    if (g.cfg.v >= 4) return chooseBlocksV4(g, dec, atks, avail);
     const { pairs } = planBlocks(g, pid, atks, avail, false);
     if (dec.blockTax) { const afford = g.availableMana(pid); return pairs.slice(0, afford); }
     return pairs;

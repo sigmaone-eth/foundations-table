@@ -360,5 +360,179 @@ for (const v of [3, 4]) {
       { seq, hands: g.players.map(p => p.hand.length) });
   }
 }
+// Whole-declaration block validation (CR 509.1b-d): restrictions, requirements and costs together in v4; v3 unchanged.
+{
+  const runCombat = (g, atkIds, onBlocks) => {
+    const it = g.combatPhase(); let blkDec = null, declared = null;
+    try {
+      let r = it.next();
+      for (let n = 0; !r.done && n < 80; n++) {
+        const d = r.value;
+        if (d.kind === 'attackers') { r = it.next(atkIds); continue; }
+        if (d.kind === 'blocks') {
+          blkDec = d;
+          const ans = onBlocks(d);
+          r = it.next(ans);
+          if (g.combat) declared = g.combat.attackers.map(e => ({ id: e.id, blockers: e.blockers.slice() }));
+          continue;
+        }
+        r = it.next(d.kind === 'priority' ? -1 : d.kind === 'choose' ? [0] : d.kind === 'number' ? d.min : true);
+      }
+    } catch (e) { if (e.constructor.name !== 'GameEnd') throw e; }
+    return { blkDec, declared };
+  };
+  // 1. Prized Unicorn + another attacker: v4 rejects blocking the other creature or skipping; v3 still accepts blocking the other creature.
+  for (const v of [3, 4]) {
+    const g = mk(v); const u = put(g, 0, 'Prized Unicorn'); const other = put(g, 0, 'Savannah Lions');
+    const b1 = put(g, 1, 'Savannah Lions');
+    let chkOther = null, chkEmpty = null, chkUnicorn = null, aiAns = null, aiOk = null;
+    runCombat(g, [u.id, other.id], d => {
+      chkOther = d.check([[b1.id, other.id]]);
+      chkEmpty = d.check([]);
+      chkUnicorn = d.check([[b1.id, u.id]]);
+      aiAns = AI.decide(g, d);
+      aiOk = d.check(aiAns);
+      return v >= 4 ? [[b1.id, u.id]] : [[b1.id, other.id]];
+    });
+    if (v >= 4) {
+      check('v4: Prized Unicorn rejects blocking another creature or skipping, accepts blocking Unicorn',
+        chkOther === false && chkEmpty === false && chkUnicorn === true, { chkOther, chkEmpty, chkUnicorn });
+      check('v4: AI blocks Prized Unicorn legally',
+        aiOk === true && aiAns.length === 1 && aiAns[0][0] === b1.id && aiAns[0][1] === u.id, { aiAns, aiOk });
+    } else {
+      check('v3: Prized Unicorn keeps old check accepting block on another attacker',
+        chkOther === true && chkEmpty === true, { chkOther, chkEmpty });
+    }
+  }
+  // 1b. Prized Unicorn + Menace (1 vs 2 blockers) and Prized Unicorn (4+ power) + Challenger Troll in v4.
+  {
+    const g = mk(4); const u = put(g, 0, 'Prized Unicorn'); const other = put(g, 0, 'Savannah Lions');
+    g.grant(u, ['Menace']); const b1 = put(g, 1, 'Savannah Lions');
+    let res = {};
+    runCombat(g, [u.id, other.id], d => {
+      res = { empty: d.check([]), oneU: d.check([[b1.id, u.id]]), oneO: d.check([[b1.id, other.id]]), ai: d.check(AI.decide(g, d)) };
+      return [];
+    });
+    check('v4: Menace Prized Unicorn with 1 blocker allows 0 blocks or blocking another attacker, rejects 1 on Unicorn',
+      res.empty === true && res.oneU === false && res.oneO === true && res.ai === true, res);
+  }
+  {
+    const g = mk(4); const u = put(g, 0, 'Prized Unicorn'); const other = put(g, 0, 'Savannah Lions');
+    g.grant(u, ['Menace']); const b1 = put(g, 1, 'Savannah Lions'), b2 = put(g, 1, 'Savannah Lions');
+    let res = {};
+    runCombat(g, [u.id, other.id], d => {
+      res = { empty: d.check([]), oneU: d.check([[b1.id, u.id]]), twoO: d.check([[b1.id, other.id], [b2.id, other.id]]), twoU: d.check([[b1.id, u.id], [b2.id, u.id]]), ai: AI.decide(g, d), aiOk: d.check(AI.decide(g, d)) };
+      return res.ai;
+    });
+    check('v4: Menace Prized Unicorn with 2 blockers requires both on Unicorn',
+      res.empty === false && res.oneU === false && res.twoO === false && res.twoU === true && res.aiOk === true && res.ai.length === 2, res);
+  }
+  {
+    const g = mk(4); put(g, 0, 'Challenger Troll'); const u = put(g, 0, 'Prized Unicorn'); const other = put(g, 0, 'Savannah Lions');
+    g.pump(u, 2, 2); // 4/4 so Challenger Troll caps blockers on Unicorn at 1
+    const b1 = put(g, 1, 'Savannah Lions'), b2 = put(g, 1, 'Savannah Lions');
+    let res = {};
+    runCombat(g, [u.id, other.id], d => {
+      res = { empty: d.check([]), twoU: d.check([[b1.id, u.id], [b2.id, u.id]]), oneU: d.check([[b1.id, u.id]]), split: d.check([[b1.id, u.id], [b2.id, other.id]]), twoO: d.check([[b1.id, other.id], [b2.id, other.id]]), aiOk: d.check(AI.decide(g, d)) };
+      return [[b1.id, u.id], [b2.id, other.id]];
+    });
+    check('v4: 4/4 Prized Unicorn + Challenger Troll caps lure at 1 blocker and allows 2nd blocker elsewhere',
+      res.empty === false && res.twoU === false && res.oneU === true && res.split === true && res.twoO === false && res.aiOk === true, res);
+  }
+  // 2. Prized Unicorn + Archangel of Tithes: v4 does NOT force paying {1} or auto-assign a blocker on []; v3 still auto-assigns and spends mana.
+  for (const v of [3, 4]) {
+    const g = mk(v); const arch = put(g, 0, 'Archangel of Tithes'); const u = put(g, 0, 'Prized Unicorn'); const other = put(g, 0, 'Savannah Lions');
+    const b1 = put(g, 1, 'Savannah Lions'); const land = put(g, 1, 'Plains');
+    let chkEmpty = null, chkU = null, chkOther = null, aiAns = null, aiOk = null;
+    const { declared } = runCombat(g, [arch.id, u.id, other.id], d => {
+      chkEmpty = d.check([]);
+      chkU = d.check([[b1.id, u.id]]);
+      chkOther = d.check([[b1.id, other.id]]);
+      aiAns = AI.decide(g, d);
+      aiOk = d.check(aiAns);
+      return [];
+    });
+    const uEntry = declared.find(e => e.id === u.id);
+    if (v >= 4) {
+      check('v4: Archangel of Tithes + Prized Unicorn allows declining block with [] and spends no mana',
+        chkEmpty === true && chkU === true && chkOther === false && uEntry.blockers.length === 0 && !land.tapped,
+        { chkEmpty, chkU, chkOther, uBlockers: uEntry.blockers, tapped: land.tapped });
+      check('v4: AI with Archangel of Tithes + Prized Unicorn produces legal declaration',
+        aiOk === true, { aiAns, aiOk });
+    } else {
+      check('v3: Archangel of Tithes + Prized Unicorn keeps old auto-assign and taps land on []',
+        uEntry.blockers.includes(b1.id) && land.tapped === true, { uBlockers: uEntry.blockers, tapped: land.tapped });
+    }
+  }
+  {
+    const g = mk(4); const arch = put(g, 0, 'Archangel of Tithes'); const u = put(g, 0, 'Prized Unicorn');
+    const b1 = put(g, 1, 'Savannah Lions'); // no lands -> cannot pay {1}
+    let res = {};
+    runCombat(g, [arch.id, u.id], d => { res = { empty: d.check([]), blockU: d.check([[b1.id, u.id]]), ai: AI.decide(g, d), aiOk: d.check(AI.decide(g, d)) }; return []; });
+    check('v4: Archangel of Tithes + Prized Unicorn with 0 mana rejects blocking and accepts []',
+      res.empty === true && res.blockU === false && res.ai.length === 0 && res.aiOk === true, res);
+  }
+  // 3. Challenger Troll + Menace: v4 rejects 1 and 2 blockers (only 0 legal, AI returns []); v3 still truncates 2 to 1.
+  for (const v of [3, 4]) {
+    const g = mk(v); put(g, 0, 'Challenger Troll'); const big = put(g, 0, 'Grave Titan'); // 6/6
+    g.grant(big, ['Menace']);
+    const b1 = put(g, 1, 'Savannah Lions'), b2 = put(g, 1, 'Savannah Lions');
+    g.players[1].life = 5; // lethal on board so AI tries to chump-block
+    let chk0 = null, chk1 = null, chk2 = null, aiAns = null, aiOk = null;
+    const { declared } = runCombat(g, [big.id], d => {
+      chk0 = d.check([]);
+      chk1 = d.check([[b1.id, big.id]]);
+      chk2 = d.check([[b1.id, big.id], [b2.id, big.id]]);
+      aiAns = AI.decide(g, d);
+      aiOk = d.check(aiAns);
+      return [[b1.id, big.id], [b2.id, big.id]];
+    });
+    const bigEntry = declared.find(e => e.id === big.id);
+    if (v >= 4) {
+      check('v4: Challenger Troll + Menace rejects 1 and 2 blockers, accepts only 0, and never truncates to 1',
+        chk0 === true && chk1 === false && chk2 === false && bigEntry.blockers.length === 0,
+        { chk0, chk1, chk2, blockers: bigEntry.blockers });
+      check('v4: AI facing lethal Challenger Troll + Menace declares 0 blockers legally',
+        aiOk === true && aiAns.length === 0, { aiAns, aiOk });
+    } else {
+      check('v3: Challenger Troll + Menace keeps old truncation to 1 blocker',
+        bigEntry.blockers.length === 1, bigEntry.blockers);
+    }
+  }
+  // 4. Extra edge cases in v4: Archangel + Menace with 1 mana (AI must not slice Menace pair), two lures (Menace vs Flying), and Unicorn + Troll + Menace.
+  {
+    const g = mk(4); const arch = put(g, 0, 'Archangel of Tithes'); const big = put(g, 0, 'Grave Titan');
+    g.grant(big, ['Menace']); put(g, 1, 'Plains'); // only 1 mana -> cannot pay {2} to double-block Menace
+    put(g, 1, 'Savannah Lions'); put(g, 1, 'Savannah Lions'); g.players[1].life = 5;
+    let aiAns = null, aiOk = null;
+    runCombat(g, [arch.id, big.id], d => { aiAns = AI.decide(g, d); aiOk = d.check(aiAns); return aiAns; });
+    check('v4: AI under blockTax does not split a Menace double-block into an illegal single block',
+      aiOk === true && aiAns.length === 0, { aiAns, aiOk });
+  }
+  {
+    const g = mk(4); const uMen = put(g, 0, 'Prized Unicorn'); const uFly = put(g, 0, 'Prized Unicorn');
+    g.grant(uMen, ['Menace']); g.grant(uFly, ['Flying']);
+    const ground = put(g, 1, 'Savannah Lions'); const reach = put(g, 1, 'Savannah Lions'); g.grant(reach, ['Reach']);
+    let res = {};
+    runCombat(g, [uMen.id, uFly.id], d => {
+      res = { flyOnly: d.check([[reach.id, uFly.id]]), bothMen: d.check([[ground.id, uMen.id], [reach.id, uMen.id]]), ai: AI.decide(g, d), aiOk: d.check(AI.decide(g, d)) };
+      return res.ai;
+    });
+    check('v4: two lures (Menace + Flying) require maximizing total requirements (2 on Menace beats 1 on Flying)',
+      res.flyOnly === false && res.bothMen === true && res.aiOk === true && res.ai.length === 2, res);
+  }
+  {
+    const g = mk(4); put(g, 0, 'Challenger Troll'); const u = put(g, 0, 'Prized Unicorn');
+    g.pump(u, 2, 2); g.grant(u, ['Menace']);
+    const b1 = put(g, 1, 'Savannah Lions'), b2 = put(g, 1, 'Savannah Lions');
+    let res = {};
+    runCombat(g, [u.id], d => {
+      res = { c0: d.check([]), c1: d.check([[b1.id, u.id]]), c2: d.check([[b1.id, u.id], [b2.id, u.id]]), ai: AI.decide(g, d), aiOk: d.check(AI.decide(g, d)) };
+      return res.ai;
+    });
+    check('v4: 4/4 Menace Prized Unicorn + Challenger Troll can only be blocked by 0 creatures',
+      res.c0 === true && res.c1 === false && res.c2 === false && res.ai.length === 0 && res.aiOk === true, res);
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

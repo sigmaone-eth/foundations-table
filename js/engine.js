@@ -1545,16 +1545,26 @@
         if (!atks.length || this.players[d].out) continue;
         const blockers = this.creatures(d).filter(b => !b.tapped && !this.blocking(b) && atks.some(a => this.canBlock(b, a)));
         if (!blockers.length) continue;
-        const blockTax = this.bf.some(o => this.adef(o).blockTaxWhileAttacking && this.attacking(o)) ? 1 : 0;
+        const blockTax = this.cfg.v >= 4
+          ? this.bf.filter(o => this.adef(o).blockTaxWhileAttacking && this.attacking(o)).length
+          : (this.bf.some(o => this.adef(o).blockTaxWhileAttacking && this.attacking(o)) ? 1 : 0);
         const legal = {}; for (const b of blockers) legal[b.id] = atks.filter(a => this.canBlock(b, a)).map(a => a.id);
-        const check = pairs => this.validateBlocks(pairs).length === pairs.length && (!blockTax || !pairs.length || this.canPay(d, { ...parseCost(''), g: new Set(pairs.map(x => x[0])).size }));
-        const ans = yield { kind: 'blocks', player: d, attackers: atks.map(a => a.id), blockers: blockers.map(b => b.id), blockTax, legal, check };
-        let pairs = (ans || []).filter(([b, a]) => blockers.some(x => x.id === b) && atks.some(x => x.id === a) && this.canBlock(this.obj(b), this.obj(a)));
-        pairs = this.validateBlocks(pairs);
-        // "All creatures able to block this creature do so" (Prized Unicorn): free creatures are added as blockers.
         const lures = atks.filter(a => this.adef(a).lure);
-        if (lures.length) for (const b of blockers) { if (pairs.some(x => x[0] === b.id)) continue; const a = lures.find(x => this.canBlock(b, x)); if (a) pairs.push([b.id, a.id]); }
-        if (blockTax && pairs.length) { const uniq = new Set(pairs.map(x => x[0])).size; if (this.canPay(d, { ...parseCost(''), g: uniq })) this.pay(d, { ...parseCost(''), g: uniq }); else pairs = []; }
+        const check = this.cfg.v >= 4
+          ? pairs => this.blocksLegal(d, atks, blockers, blockTax, lures, pairs)
+          : pairs => this.validateBlocks(pairs).length === pairs.length && (!blockTax || !pairs.length || this.canPay(d, { ...parseCost(''), g: new Set(pairs.map(x => x[0])).size }));
+        const ans = yield { kind: 'blocks', player: d, attackers: atks.map(a => a.id), blockers: blockers.map(b => b.id), blockTax, legal, check };
+        let pairs = (ans || []).filter(x => Array.isArray(x) && blockers.some(o => o.id === x[0]) && atks.some(o => o.id === x[1]) && this.canBlock(this.obj(x[0]), this.obj(x[1])));
+        pairs = this.validateBlocks(pairs);
+        if (this.cfg.v >= 4) {
+          // CR 509.1b-d: validate the declaration as a whole; never auto-assign lure blockers or spend optional mana.
+          if (lures.length && !this.lureOk(pairs, blockers, lures, blockTax)) pairs = [];
+          if (blockTax && pairs.length) { const cost = { ...parseCost(''), g: pairs.length * blockTax }; if (this.canPay(d, cost)) this.pay(d, cost); else pairs = []; }
+        } else {
+          // "All creatures able to block this creature do so" (Prized Unicorn): free creatures are added as blockers.
+          if (lures.length) for (const b of blockers) { if (pairs.some(x => x[0] === b.id)) continue; const a = lures.find(x => this.canBlock(b, x)); if (a) pairs.push([b.id, a.id]); }
+          if (blockTax && pairs.length) { const uniq = new Set(pairs.map(x => x[0])).size; if (this.canPay(d, { ...parseCost(''), g: uniq })) this.pay(d, { ...parseCost(''), g: uniq }); else pairs = []; }
+        }
         for (const [b, a] of pairs) { const e = this.attackEntry(this.obj(a)); if (e && !e.blockers.includes(b)) { e.blockers.push(b); e.blocked = true; } }
         if (pairs.length) {
           this.say(`${this.players[d].name} blocks: ${pairs.map(([b, a]) => `${this.obj(b).name} → ${this.obj(a).name}`).join(', ')}.`, 'block');
@@ -1572,6 +1582,88 @@
       }
       yield* this.endCombat();
     }
+    noGangBlocks(atk) { return this.pow(atk) >= 4 && this.bf.some(o => o.controller === atk.controller && this.adef(o).noGangBlocks); }
+    // Optimal legal assignment of blockers in pool onto lures (respects canBlock, Menace and Challenger Troll).
+    bestLureBlocks(pool, lures) {
+      if (!pool.length || !lures.length) return [];
+      const U = [], G = [], M = [];
+      for (const a of lures) {
+        const men = this.has(a, 'Menace'), ng = this.noGangBlocks(a);
+        if (men && ng) continue;
+        if (ng) G.push(a);
+        else if (men) { if (pool.filter(b => this.canBlock(b, a)).length >= 2) M.push(a); }
+        else U.push(a);
+      }
+      if (!U.length && !G.length && !M.length) return [];
+      const match = (L, R, adj) => {
+        const mr = new Array(R).fill(-1); let n = 0;
+        const dfs = (u, seen) => {
+          for (const v of adj[u]) {
+            if (seen[v]) continue;
+            seen[v] = 1;
+            if (mr[v] < 0 || dfs(mr[v], seen)) { mr[v] = u; return true; }
+          }
+          return false;
+        };
+        for (let u = 0; u < L; u++) if (dfs(u, new Uint8Array(R))) n++;
+        return { n, mr };
+      };
+      const lim = M.length <= 12 ? (1 << M.length) : 1;
+      let best = -1, bestPairs = [];
+      for (let mask = 0; mask < lim; mask++) {
+        const mAct = []; for (let i = 0; i < M.length; i++) if ((mask >> i) & 1) mAct.push(M[i]);
+        const free = [...U, ...mAct], pFree = [], pG = [];
+        for (const b of pool) (free.some(a => this.canBlock(b, a)) ? pFree : pG).push(b);
+        let resM = null;
+        if (mAct.length) {
+          if (pFree.length < 2 * mAct.length) continue;
+          const adj = [];
+          for (const a of mAct) {
+            const row = []; for (let j = 0; j < pFree.length; j++) if (this.canBlock(pFree[j], a)) row.push(j);
+            adj.push(row, row);
+          }
+          resM = match(2 * mAct.length, pFree.length, adj);
+          if (resM.n < 2 * mAct.length) continue;
+        }
+        let resG = null;
+        if (G.length && pG.length) {
+          const adjG = pG.map(b => { const row = []; for (let j = 0; j < G.length; j++) if (this.canBlock(b, G[j])) row.push(j); return row; });
+          resG = match(pG.length, G.length, adjG);
+        }
+        const total = pFree.length + (resG ? resG.n : 0);
+        if (total > best) {
+          best = total; bestPairs = [];
+          for (let j = 0; j < pFree.length; j++) {
+            const a = resM && resM.mr[j] >= 0 ? mAct[resM.mr[j] >> 1] : free.find(x => this.canBlock(pFree[j], x));
+            bestPairs.push([pFree[j].id, a.id]);
+          }
+          if (resG) for (let j = 0; j < G.length; j++) if (resG.mr[j] >= 0) bestPairs.push([pG[resG.mr[j]].id, G[j].id]);
+        }
+      }
+      return bestPairs;
+    }
+    lureOk(pairs, blockers, lures, blockTax) {
+      if (!lures.length) return true;
+      // CR 509.1c: never force paying a block cost, so only paid blockers count toward requirements under blockTax.
+      const pool = blockTax ? pairs.map(([b]) => this.obj(b)) : blockers;
+      const need = this.bestLureBlocks(pool, lures).length;
+      const lureIds = new Set(lures.map(a => a.id));
+      let have = 0; for (const [, a] of pairs) if (lureIds.has(a)) have++;
+      return have >= need;
+    }
+    blocksLegal(d, atks, blockers, blockTax, lures, pairs) {
+      if (!Array.isArray(pairs)) return false;
+      const bIds = new Set(blockers.map(x => x.id)), aIds = new Set(atks.map(x => x.id)), seen = new Set();
+      for (const x of pairs) {
+        if (!Array.isArray(x) || x.length < 2) return false;
+        const [b, a] = x;
+        if (!bIds.has(b) || !aIds.has(a) || seen.has(b) || !this.canBlock(this.obj(b), this.obj(a))) return false;
+        seen.add(b);
+      }
+      if (this.validateBlocks(pairs).length !== pairs.length) return false;
+      if (blockTax && pairs.length && !this.canPay(d, { ...parseCost(''), g: pairs.length * blockTax })) return false;
+      return this.lureOk(pairs, blockers, lures, blockTax);
+    }
     validateBlocks(pairs) {
       // Menace needs two blockers; Challenger Troll stops gang blocks.
       const by = {};
@@ -1579,9 +1671,13 @@
       const used = new Set(); const out = [];
       for (const a in by) {
         const atk = this.obj(+a);
-        let list = by[a].filter(b => !used.has(b));
-        if (this.has(atk, 'Menace') && list.length < 2) list = [];
-        if (this.pow(atk) >= 4 && this.bf.some(o => o.controller === atk.controller && this.adef(o).noGangBlocks)) list = list.slice(0, 1);
+        let list = this.cfg.v >= 4 ? [...new Set(by[a])].filter(b => !used.has(b)) : by[a].filter(b => !used.has(b));
+        if (this.cfg.v >= 4) {
+          if ((this.has(atk, 'Menace') && list.length < 2) || (this.noGangBlocks(atk) && list.length > 1)) list = [];
+        } else {
+          if (this.has(atk, 'Menace') && list.length < 2) list = [];
+          if (this.pow(atk) >= 4 && this.bf.some(o => o.controller === atk.controller && this.adef(o).noGangBlocks)) list = list.slice(0, 1);
+        }
         list.forEach(b => { used.add(b); out.push([b, +a]); });
       }
       return out;
