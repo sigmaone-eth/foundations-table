@@ -1699,6 +1699,49 @@
         this.draw(p.id, 7);
       }
       this.players.forEach(p => { p.drewThisTurn = 0; });
+      if (this.cfg.v >= 4) {
+        // London mulligan (CR 103.5) with free first mulligan: rounds in turn order, full 7 shown before keep, bottom only after keeping.
+        const order = this.apnap(), mulls = this.players.map(() => 0), kept = this.players.map(() => false);
+        while (order.some(i => !kept[i] && !this.players[i].out)) {
+          const toMull = [];
+          for (const i of order) {
+            const p = this.players[i];
+            if (kept[i] || p.out) continue;
+            if (p.physical) {
+              const a = yield { kind: 'choose', player: i, prompt: 'Mulligan your real cards until you are happy: reshuffle and draw 7, the first mulligan is free, then bottom one card for each later mulligan. How many cards did you keep?', options: [7, 6, 5, 4, 3, 2, 1, 0].map(n => ({ label: `${n} card${n === 1 ? '' : 's'}` })), min: 1, max: 1, confirm: true, ai: 'first' };
+              const bottom = (a && a[0]) || 0; p.physHand = 7 - bottom; p.physLib = p.libTotal - 7 + bottom; this.touch(); kept[i] = true; continue;
+            }
+            const bottom = Math.max(0, mulls[i] - 1);
+            const keep = bottom >= p.hand.length ? true : yield { kind: 'mulligan', player: i, hand: p.hand.map(c => c.id), mulls: mulls[i] };
+            if (p.out) { kept[i] = true; continue; }
+            if (keep) {
+              kept[i] = true;
+              if (bottom >= p.hand.length) {
+                for (const c of p.hand.slice()) { c.zone = 'lib'; p.lib.push(c); }
+                p.hand.length = 0; this.touch();
+                this.say(`${p.name} keeps 0 cards.`);
+              } else if (bottom) {
+                const pick = yield* this.pickCards(i, p.hand, `Put ${bottom} card${bottom > 1 ? 's' : ''} on the bottom of your library.`, bottom, bottom, { ai: 'discard' });
+                for (const c of pick) { p.hand.splice(p.hand.indexOf(c), 1); c.zone = 'lib'; p.lib.push(c); }
+                this.touch();
+              }
+            } else toMull.push(i);
+          }
+          for (const i of toMull) {
+            const p = this.players[i];
+            if (p.out) { kept[i] = true; continue; }
+            mulls[i]++;
+            for (const c of p.hand.slice()) { c.zone = 'lib'; p.lib.push(c); }
+            p.hand.length = 0;
+            this.shuffle(p.lib); this.fx('shuffle', { pid: p.id });
+            this.say(`${p.name} takes a mulligan.`);
+            if (mulls[i] - 1 >= 7) { kept[i] = true; this.touch(); this.say(`${p.name} keeps 0 cards.`); continue; }
+            this.draw(i, 7);
+          }
+        }
+        this.players.forEach(p => { p.drewThisTurn = 0; });
+        return;
+      }
       for (const i of this.apnap()) {
         const p = this.players[i];
         if (p.physical) {

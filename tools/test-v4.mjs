@@ -271,5 +271,94 @@ for (const v of [3, 4]) {
     check('v4: kicked Josu Vess removed in response still creates 8 Zombie Knights', g2.creatures(0).length === 8, g2.creatures(0).length);
   }
 }
+// London mulligan (CR 103.5) with free first mulligan in v4; v3 keeps old prompt order and counts.
+{
+  const runMulls = (cfg, plan) => {
+    const g = new Game(cfg); const it = g.main(); let r = it.next();
+    const seq = []; let bottomedId = null;
+    for (let guard = 0; !r.done && guard < 100 && g.turnNo === 0; guard++) {
+      const d = r.value;
+      if (d.kind === 'mulligan') {
+        seq.push(`m:${d.player}:${d.mulls}:${d.hand.length}`);
+        r = it.next(plan(g, d));
+      } else if (d.kind === 'choose') {
+        seq.push(`c:${d.player}:${d.min}:${d.options.length}`);
+        if (d.options[0] && d.options[0].obj) bottomedId = d.options[0].obj;
+        r = it.next(plan(g, d));
+      } else break;
+    }
+    return { g, seq, bottomedId };
+  };
+  // 1. v4: player mulligans twice — every decision is on 7 cards, bottoming (1 card) happens only after keep.
+  {
+    const { g, seq, bottomedId } = runMulls(
+      { seed: 19, first: 0, v: 4, seats: [{ deck: 'wretched-ranks', kind: 'human', name: 'P0' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] },
+      (g, d) => d.kind === 'mulligan' ? (d.player === 0 ? d.mulls >= 2 : true) : [...Array(d.min).keys()]
+    );
+    const want = ['m:0:0:7', 'm:1:0:7', 'm:0:1:7', 'm:0:2:7', 'c:0:1:7'];
+    check('v4: mulligan twice decides on 7 cards each time and bottoms 1 only after keep',
+      seq.join(',') === want.join(',') && g.players[0].hand.length === 6 && g.players[1].hand.length === 7 && g.players[0].lib[g.players[0].lib.length - 1].id === bottomedId,
+      { seq, hands: g.players.map(p => p.hand.length) });
+  }
+  // 2. v4: two seats alternate decisions per round (both human-human and human-AI), and free first mulligan stays in Arena.
+  {
+    const { g, seq } = runMulls(
+      { seed: 19, first: 1, v: 4, seats: [{ deck: 'cat-attack', kind: 'human', name: 'P0' }, { deck: 'reckless-raid', kind: 'human', name: 'P1' }] },
+      (g, d) => d.kind === 'mulligan' ? (d.player === 1 ? d.mulls >= 2 : d.mulls >= 1) : [...Array(d.min).keys()]
+    );
+    const want = ['m:1:0:7', 'm:0:0:7', 'm:1:1:7', 'm:0:1:7', 'm:1:2:7', 'c:1:1:7'];
+    check('v4: seats alternate per round starting with first seat; Arena keeps free first mulligan',
+      seq.join(',') === want.join(',') && g.players[0].hand.length === 7 && g.players[1].hand.length === 6,
+      { seq, hands: g.players.map(p => p.hand.length) });
+  }
+  {
+    const { seq } = runMulls(
+      { seed: 19, first: 0, v: 4, seats: [{ deck: 'wretched-ranks', kind: 'human', name: 'P0' }, { deck: 'calling-all-angels', kind: 'ai', name: 'P1' }] },
+      (g, d) => d.player === 1 ? AI.decide(g, d) : (d.kind === 'mulligan' ? d.mulls >= 1 : [0])
+    );
+    check('v4: human and AI seats alternate round 0 before human sees round 1',
+      seq[0] === 'm:0:0:7' && seq[1] === 'm:1:0:7' && seq[2] === 'm:0:1:7', seq);
+  }
+  // 3. v4: can mulligan down to a 0-card keep (and down to a 1-card keep).
+  {
+    const { g: g0, seq: s0 } = runMulls(
+      { seed: 19, first: 0, v: 4, seats: [{ deck: 'wretched-ranks', kind: 'human', name: 'P0' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] },
+      (g, d) => d.kind === 'mulligan' ? d.player === 1 : [...Array(d.min).keys()]
+    );
+    const p0Mulls = s0.filter(x => x.startsWith('m:0:'));
+    check('v4: mulliganing to 0 sees 8 full-7 hands and ends with 0 cards in hand',
+      p0Mulls.length === 8 && p0Mulls.every(x => x.endsWith(':7')) && g0.players[0].hand.length === 0 && g0.players[0].lib.length === g0.players[0].libTotal,
+      { p0Mulls, hand: g0.players[0].hand.length, lib: g0.players[0].lib.length });
+    const { g: g1 } = runMulls(
+      { seed: 19, first: 0, v: 4, seats: [{ deck: 'wretched-ranks', kind: 'human', name: 'P0' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] },
+      (g, d) => d.kind === 'mulligan' ? (d.player === 1 || d.mulls >= 7) : [...Array(d.min).keys()]
+    );
+    check('v4: keeping after 7 mulligans bottoms 6 and leaves 1 card', g1.players[0].hand.length === 1, g1.players[0].hand.length);
+  }
+  // 4. Physical mode offers final sizes 7..0 in v4 and keeps 7..4 in v3.
+  for (const v of [3, 4]) {
+    const g = new Game({ seed: 3, first: 0, v, seats: [{ deck: 'wretched-ranks', kind: 'human', physical: true, name: 'You' }, { deck: 'reign-of-dragons', kind: 'ai' }] });
+    const it = g.main(); let r = it.next();
+    const d = r.value;
+    const opts = d.options.map(o => o.label);
+    if (v >= 4) {
+      r = it.next([7]); // 0 cards
+      check('v4: physical mulligan offers 7..0 and sets 0-card hand', opts.length === 8 && opts[7] === '0 cards' && g.players[0].physHand === 0 && g.players[0].physLib === g.players[0].libTotal, { opts, hand: g.players[0].physHand, lib: g.players[0].physLib });
+    } else {
+      check('v3: physical mulligan keeps 7..4 options', opts.length === 4 && opts[3] === '4 cards', opts);
+    }
+  }
+  // 5. v3 sequence unchanged for fixed seed (each seat finishes before next seat; bottoms before keep).
+  {
+    const { g, seq } = runMulls(
+      { seed: 19, first: 0, v: 3, seats: [{ deck: 'wretched-ranks', kind: 'human', name: 'P0' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] },
+      (g, d) => d.kind === 'mulligan' ? d.mulls >= 2 : [...Array(d.min).keys()]
+    );
+    const want = ['m:0:0:7', 'm:0:1:7', 'c:0:1:7', 'm:0:2:6', 'm:1:0:7', 'm:1:1:7', 'c:1:1:7', 'm:1:2:6'];
+    check('v3: mulligan sequence unchanged (seat-by-seat, bottom before keep)',
+      seq.join(',') === want.join(',') && g.players[0].hand.length === 6 && g.players[1].hand.length === 6,
+      { seq, hands: g.players.map(p => p.hand.length) });
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

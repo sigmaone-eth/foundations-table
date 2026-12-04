@@ -1737,7 +1737,12 @@
   }
   function openMulligan(d) {
     const g = G.g;
-    const m = modal(`<h2>${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">Mulligan</button><button class="btn main" id="keep">Keep</button></div>`);
+    const v4 = g.cfg.v >= 4, bottom = Math.max(0, d.mulls - 1);
+    const head = v4
+      ? (d.mulls ? `Mulligan ${d.mulls}${bottom ? `: you will bottom ${bottom} card${bottom > 1 ? 's' : ''} after keeping` : ' (free)'}` : 'Your opening hand')
+      : `${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}`;
+    const mullBtn = v4 && bottom + 1 >= d.hand.length ? 'Mulligan to 0' : 'Mulligan';
+    const m = modal(`<h2>${head}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">${mullBtn}</button><button class="btn main" id="keep">Keep</button></div>`);
     $('#keep', m).onclick = () => { closeModal(); answer(true); };
     $('#mull', m).onclick = () => { closeModal(); answer(false); };
   }
