@@ -337,11 +337,12 @@
     firebend(pid, n) { if (n <= 0) return; const p = this.players[pid]; p.pool.R += n; p.keepR = (p.keepR || 0) + n; this.touch(); this.say(`${p.name} firebends for ${n} red mana.`); }
     *earthbend(pid, n) {
       const lands = this.mine(pid, o => this.isT(o, 'Land'));
-      if (!lands.length || n <= 0) return;
+      if (!lands.length || n <= 0) return null;
       const pick = yield* this.chooseObjs(pid, lands, `Earthbend ${n}: choose a land you control.`, 1, 1, { ai: 'tapCost' });
-      const o = pick[0]; if (!o) return;
+      const o = pick[0]; if (!o) return null;
       o.earthbent = true; this.touch(); this.say(`${this.players[pid].name} earthbends ${o.name} (${n}).`);
       this.addCounter(o, '+1/+1', n);
+      return o;
     }
     afterEnd(pid, run, label) { (this.delayedEnd = this.delayedEnd || []).push({ pid: this.active, afterTurn: this.phase === 'end' ? this.turnNo : this.turnNo - 1, run, label }); }
     gainExp(pid, n = 1) { if (n <= 0) return; const p = this.players[pid]; p.exp += n; this.touch(); this.say(`${p.name} gets ${n > 1 ? n + ' experience counters' : 'an experience counter'} (${p.exp}).`); }
@@ -1236,6 +1237,7 @@
         if (d.escalate) c.escalations = Math.max(0, runModes.length - 1);
       }
       if (d.types.includes('Enchantment') && d.subs.includes('Aura')) specs = sp.targets;
+      specs = (specs || []).filter(s => !s.when || s.when(this, c));
       card.zone = 'stack-pending';
       // From v4 a spell's "becomes the target" triggers wait until the cast is complete (CR 601.2i).
       if (this.cfg.v >= 4) c._deferTargeted = true;
@@ -1377,6 +1379,8 @@
       }
       return out;
     }
+    // CR 603.12: queues a reflexive triggered ability from a resolving spell or ability.
+    reflexive(c, trig) { this.pending.push({ trig, src: c.src, ev: c.ev || {}, controller: c.controller }); }
     *flushTriggers() {
       while (this.pending.length) {
         const list = this.pending; this.pending = [];
@@ -1394,6 +1398,7 @@
           if (t.ifNow && !t.ifNow(this, pt.src, pt.ev, c)) continue;
           let specs = t.targets || [];
           if (typeof specs === 'function') specs = specs(this, c);
+          if (this.cfg.v >= 4 && specs.length && !this.targetsPossible(specs, pt.src, pt.controller, c)) continue;
           if (!(yield* this.chooseTargets(specs, c))) continue;
           const ifRes = t.ifRes || (t.intervening ? t.ifNow : null);
           const item = { kind: 'trigger', src: pt.src, controller: pt.controller, c, specs, run: t.run, ifRes, label: t.text || `${pt.src ? pt.src.name : 'Ability'} ability` };
@@ -1604,7 +1609,7 @@
       return acts;
     }
     landDrops(pid) { let n = this.players[pid].extraDrops === this.turnNo ? 2 : 1; for (const o of this.bf) if (o.controller === pid && this.adef(o).extraLand) n++; return n; }
-    targetsPossible(specs, card, pid) { const c = { controller: pid, src: card, t: [] }; return specs.every(s => s.opt || s.min === 0 || this.targetOptions(s, c).length > 0); }
+    targetsPossible(specs, card, pid, ctx) { const c = ctx || { controller: pid, src: card, t: [] }; return specs.every(s => (s.when && !s.when(this, c)) || s.opt || s.min === 0 || this.targetOptions(s, c).length > 0); }
     abCost(o, ab, pid) {
       let m = ab.mana ? parseCost(ab.mana) : parseCost('');
       if (ab.costFn) m = ab.costFn(this, o, pid);

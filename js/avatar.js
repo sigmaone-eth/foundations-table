@@ -121,7 +121,25 @@
     } }, { text: 'Earthbend 2', *run(g, c) { yield* g.earthbend(c.controller, 2); } }] } },
     'Deserter\'s Disciple': { abilities: [{ tap: true, text: 'A small creature can\'t be blocked', targets: [{ text: 'Choose another creature you control with power 2 or less.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src && g.pow(o) <= 2, ai: 'good' }], *run(g, c) { g.grant(c.t[0], ['Unblockable']); }, ai: () => 0 }] },
     'Earth Kingdom Soldier': { triggers: [etb(function* (g, c) { for (const o of c.t[0] || []) g.addCounter(o, '+1/+1'); }, { targets: [{ ...T.mine, text: 'Up to two creatures get a +1/+1 counter.', n: 2, min: 0, ai: 'goodMany' }] })] },
-    'Earth Rumble': { spell: { targets: [opt(T.mine), T.foe], ai: (g, pid) => (g.creatures(pid).length ? haveFoes(g, pid) : -1), *run(g, c) { yield* g.earthbend(c.controller, 2); if (c.t[0] && c.t[1]) g.fight(c.t[0], c.t[1]); } } },
+    'Earth Rumble': (() => {
+      const v3 = g => g.cfg.v < 4;
+      const fight = [{ ...opt(T.mine), ai: 'fightMine' }, { ...T.foe, ai: 'fightFoe' }];
+      return { spell: {
+        targets: [{ ...opt(T.mine), when: v3 }, { ...T.foe, when: v3 }],
+        ai: (g, pid) => {
+          if (v3(g)) return g.creatures(pid).length ? haveFoes(g, pid) : -1;
+          if (!g.mine(pid, o => g.isT(o, 'Land')).length) return -1;
+          const foes = g.oppCreatures(pid).filter(o => g.canTarget(o, pid));
+          const maxP = Math.max(2, ...g.creatures(pid).map(o => g.pow(o)));
+          return foes.some(o => !g.has(o, 'Indestructible') && g.tou(o) - o.damage <= maxP) ? 6 : 4;
+        },
+        *run(g, c) {
+          if (v3(g)) { yield* g.earthbend(c.controller, 2); if (c.t[0] && c.t[1]) g.fight(c.t[0], c.t[1]); return; }
+          // CR 603.12: "When you do" is a reflexive trigger, so fight targets are chosen after earthbending.
+          if (yield* g.earthbend(c.controller, 2)) g.reflexive(c, { targets: fight, *run(gg, cc) { if (cc.t[0] && cc.t[1]) gg.fight(cc.t[0], cc.t[1]); } });
+        },
+      } };
+    })(),
     'Earth Village Ruffians': { triggers: [dies(function* (g, c) { yield* g.earthbend(c.controller, 2); })] },
     'Earthbending Lesson': { spell: { ai: always, *run(g, c) { yield* g.earthbend(c.controller, 4); } } },
     'Eel-Hounds': { triggers: [attacks(function* (g, c) { if (c.t[0]) g.pump(c.t[0], 2, 2, ['Trample']); }, { targets: [opt({ ...T.mine, text: 'Another creature gets +2/+2 and trample.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src })] })] },

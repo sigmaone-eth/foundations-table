@@ -32,6 +32,10 @@
   const boardValue = (g, pid) => g.creatures(pid).reduce((a, o) => a + evalCreature(g, o), 0);
   const power = (g, pid) => g.creatures(pid).reduce((a, o) => a + Math.max(0, g.pow(o)), 0);
 
+  function fightGain(g, a, b) {
+    const kills = (x, y) => !g.has(y, 'Indestructible') && (g.pow(x) >= g.tou(y) - y.damage || (g.has(x, 'Deathtouch') && g.pow(x) > 0));
+    return (kills(a, b) ? evalCreature(g, b) : -50) - (kills(b, a) ? evalCreature(g, a) * (a.earthbent ? 0.5 : 1) : 0);
+  }
   function bestTargetFor(g, opts, ai, c) {
     const me = c ? c.controller : 0, threat = threatened(g, me);
     const top = g.multi ? Math.max(1, ...g.opps(me).map(q => threatOf(g, q))) : 1;
@@ -53,6 +57,12 @@
       }
       const val = evalPerm(g, o);
       const isMine = o.controller === me;
+      if (ai === 'fightMine') {
+        const foes = g.oppCreatures(me).filter(f => g.canTarget(f, me));
+        const best = foes.length ? Math.max(...foes.map(f => fightGain(g, o, f))) : -50;
+        return [best > 0 ? best : -50, i];
+      }
+      if (ai === 'fightFoe' && c && c.t && c.t[0]) return [fightGain(g, c.t[0], o), i];
       if (ai === 'good' || ai === 'goodMany') return [isMine ? val + (threat.includes(o) ? 100 : 0) : -50, i];
       return [isMine ? -val - 50 : val * lean(o), i];
     });

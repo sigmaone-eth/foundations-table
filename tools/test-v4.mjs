@@ -973,5 +973,149 @@ for (const v of [3, 4]) {
       { orbOfferedAfterLand, paid: r.value, orbTapped: orb.tapped, landsTapped: lands.map(l => l.tapped), pool: g.players[0].pool });
   }
 }
+// Earth Rumble (Gemini G-15): no spell targets + reflexive fight trigger after earthbend 2 in v4; v3 unchanged.
+{
+  const mkAv = v => mk(v, 'zuko-tutorial+earthbending', 'aang-tutorial+waterbending');
+  const drive = (g, it, onDec) => {
+    let r = it.next();
+    for (let n = 0; !r.done && n < 120; n++) {
+      const d = r.value;
+      const ans = onDec ? onDec(d) : undefined;
+      r = it.next(ans !== undefined ? ans : (d.kind === 'priority' ? -1 : d.kind === 'choose' ? [...Array(Math.max(d.min, 0)).keys()] : []));
+    }
+    return r.value;
+  };
+  // 1. No opposing creature: v4 is castable and earthbends without target prompts; v3 is not castable.
+  for (const v of [3, 4]) {
+    const g = mkAv(v);
+    const lands = [0, 1, 2, 3].map(() => put(g, 0, 'Forest'));
+    const er = hand(g, 0, 'Earth Rumble');
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === er.id);
+    if (v >= 4) {
+      let targetPrompts = 0, castDone = false;
+      drive(g, g.priority(), d => {
+        if (d.kind === 'choose' && d.target) targetPrompts++;
+        if (d.kind === 'priority' && d.player === 0 && !castDone) {
+          const i = d.actions.findIndex(a => a.type === 'cast' && a.id === er.id);
+          if (i >= 0) { castDone = true; return i; }
+        }
+        return undefined;
+      });
+      const bent = lands.find(l => l.earthbent);
+      check('v4: Earth Rumble is castable with no opposing creature and earthbends 2 with no fight prompts',
+        offered && targetPrompts === 0 && !!bent && g.isCreature(bent) && g.pow(bent) === 2 && g.tou(bent) === 2 && g.stack.length === 0 && er.zone === 'gy',
+        { offered, targetPrompts, bent: bent && [bent.earthbent, g.pow(bent), g.tou(bent)], stack: g.stack.length, zone: er.zone });
+    } else {
+      check('v3: Earth Rumble still requires an opposing creature to cast', !offered, offered);
+    }
+  }
+  // 2. Freshly earthbent land can be chosen to fight via reflexive trigger on the stack after earthbend (v4); v3 targets at cast time.
+  for (const v of [3, 4]) {
+    const g = mkAv(v);
+    const lands = [0, 1, 2, 3].map(() => put(g, 0, 'Forest'));
+    const foe = put(g, 1, 'Corrupt Court Official'); // 1/1
+    const er = hand(g, 0, 'Earth Rumble');
+    let castDone = false, castTargets = 0, spellSpecs = null, sawTriggerOnStack = false, sawBentInFightOpts = false, foeAliveWhenTriggerStacked = null;
+    drive(g, g.priority(), d => {
+      if (d.kind === 'priority' && d.player === 0 && !castDone) {
+        const i = d.actions.findIndex(a => a.type === 'cast' && a.id === er.id);
+        if (i >= 0) { castDone = true; return i; }
+      }
+      if (d.kind === 'priority' && g.stack.length) {
+        const top = g.stack[g.stack.length - 1];
+        if (top.kind === 'spell' && top.src === er && spellSpecs === null) spellSpecs = top.specs.length;
+        if (top.kind === 'trigger' && top.src === er) { sawTriggerOnStack = true; foeAliveWhenTriggerStacked = foe.zone === 'bf' && foe.damage === 0; }
+      }
+      if (d.kind === 'choose' && d.target) {
+        if (g.stack.length === 0 && er.zone !== 'gy') castTargets++;
+        const bent = lands.find(l => l.earthbent);
+        if (bent && d.options.some(o => o.obj === bent.id)) {
+          sawBentInFightOpts = true;
+          return [d.options.findIndex(o => o.obj === bent.id)];
+        }
+        return [0];
+      }
+      return undefined;
+    });
+    const bent = lands.find(l => l.earthbent);
+    if (v >= 4) {
+      check('v4: Earth Rumble casts untargeted, earthbends, stacks reflexive trigger offering the earthbent land, then fights',
+        castTargets === 0 && spellSpecs === 0 && sawTriggerOnStack && foeAliveWhenTriggerStacked && sawBentInFightOpts && foe.zone === 'gy' && bent && bent.zone === 'bf' && bent.damage === 1,
+        { castTargets, spellSpecs, sawTriggerOnStack, foeAliveWhenTriggerStacked, sawBentInFightOpts, foeZone: foe.zone, bent: bent && [bent.zone, bent.damage] });
+    } else {
+      check('v3: Earth Rumble keeps cast-time targets and cannot choose the earthbent land to fight',
+        castTargets === 1 && spellSpecs === 2 && !sawTriggerOnStack && !sawBentInFightOpts && foe.zone === 'bf' && bent && bent.damage === 0,
+        { castTargets, spellSpecs, sawTriggerOnStack, sawBentInFightOpts, foeZone: foe.zone, bent: bent && bent.damage });
+    }
+  }
+  // 3. v4 reflexive trigger rechecks targets on resolution (making foe Hexproof in response prevents the fight).
+  {
+    const g = mkAv(4);
+    const lands = [0, 1, 2, 3].map(() => put(g, 0, 'Forest'));
+    const foe = put(g, 1, 'Frog-Squirrels'); // 2/2
+    const er = hand(g, 0, 'Earth Rumble');
+    let castDone = false, hexed = false;
+    drive(g, g.priority(), d => {
+      if (d.kind === 'priority' && d.player === 0 && !castDone) {
+        const i = d.actions.findIndex(a => a.type === 'cast' && a.id === er.id);
+        if (i >= 0) { castDone = true; return i; }
+      }
+      if (d.kind === 'priority' && !hexed && g.stack.some(s => s.kind === 'trigger' && s.src === er)) {
+        hexed = true; g.grant(foe, ['Hexproof']);
+      }
+      if (d.kind === 'choose' && d.target) return [0];
+      return undefined;
+    });
+    const bent = lands.find(l => l.earthbent);
+    check('v4: Earth Rumble reflexive trigger rechecks targets and skips fight when foe gains Hexproof in response',
+      hexed && foe.zone === 'bf' && foe.damage === 0 && bent && bent.zone === 'bf' && bent.damage === 0,
+      { hexed, foe: [foe.zone, foe.damage], bent: bent && [bent.zone, bent.damage] });
+  }
+  // 4. v4: if no land is earthbent ("When you do"), no reflexive trigger fires.
+  {
+    const g = mkAv(4);
+    g.players[0].pool.G = 4;
+    put(g, 0, 'Badgermole'); // 4/4, no lands
+    const foe = put(g, 1, 'Gilacorn'); // 1/1
+    const er = hand(g, 0, 'Earth Rumble');
+    let castDone = false, targetPrompts = 0, sawTrigger = false;
+    drive(g, g.priority(), d => {
+      if (d.kind === 'priority' && d.player === 0 && !castDone) {
+        const i = d.actions.findIndex(a => a.type === 'cast' && a.id === er.id);
+        if (i >= 0) { castDone = true; return i; }
+      }
+      if (d.kind === 'priority' && g.stack.some(s => s.kind === 'trigger' && s.src === er)) sawTrigger = true;
+      if (d.kind === 'choose' && d.target) targetPrompts++;
+      return undefined;
+    });
+    check('v4: Earth Rumble with no lands to earthbend does not trigger the reflexive fight',
+      castDone && !sawTrigger && targetPrompts === 0 && foe.zone === 'bf' && foe.damage === 0,
+      { castDone, sawTrigger, targetPrompts, foeZone: foe.zone });
+  }
+  // 5. v4 AI: casts Earth Rumble with no foe (just earthbends), fights killable foe with earthbent land, declines suicidal fight vs 4/4, holds with 0 lands.
+  {
+    const g1 = mkAv(4); for (let i = 0; i < 4; i++) put(g1, 0, 'Forest'); hand(g1, 0, 'Earth Rumble');
+    drive(g1, g1.priority(), d => d.player === 0 ? AI.decide(g1, d) : -1);
+    check('v4 AI: casts Earth Rumble with no opposing creature to earthbend 2', g1.mine(0, o => o.earthbent).length === 1);
+
+    const g2 = mkAv(4); for (let i = 0; i < 4; i++) put(g2, 0, 'Forest'); const foe2 = put(g2, 1, 'Corrupt Court Official'); hand(g2, 0, 'Earth Rumble');
+    drive(g2, g2.priority(), d => d.player === 0 ? AI.decide(g2, d) : -1);
+    const bent2 = g2.mine(0, o => o.earthbent)[0];
+    check('v4 AI: casts Earth Rumble with 0 creatures and fights killable foe using the earthbent land',
+      foe2.zone === 'gy' && !!bent2 && bent2.damage === 1, { foe: foe2.zone, bent: bent2 && bent2.damage });
+
+    const g3 = mkAv(4); for (let i = 0; i < 4; i++) put(g3, 0, 'Forest'); const big = put(g3, 1, 'Badgermole'); hand(g3, 0, 'Earth Rumble');
+    drive(g3, g3.priority(), d => d.player === 0 ? AI.decide(g3, d) : -1);
+    const bent3 = g3.mine(0, o => o.earthbent)[0];
+    check('v4 AI: declines suicidal fight against 4/4 Badgermole and keeps its 2/2 earthbent land',
+      big.zone === 'bf' && big.damage === 0 && !!bent3 && bent3.zone === 'bf' && bent3.damage === 0,
+      { big: [big.zone, big.damage], bent: bent3 && [bent3.zone, bent3.damage] });
+
+    const g4 = mkAv(4); g4.players[0].pool.G = 4; put(g4, 1, 'Gilacorn'); const er4 = hand(g4, 0, 'Earth Rumble');
+    const acts4 = g4.legalActions(0);
+    const pick4 = AI.decide(g4, { kind: 'priority', player: 0, actions: acts4, step: 'main1' });
+    check('v4 AI: does not cast Earth Rumble with 0 lands', pick4 === -1 && er4.zone === 'hand', pick4);
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
