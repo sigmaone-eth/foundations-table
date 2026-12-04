@@ -854,5 +854,124 @@ for (const v of [3, 4]) {
       { paid: r.value, firstPool, finalPool: g.players[0].pool, tapped: [dork.tapped, plains.tapped] });
   }
 }
+// Orb of Dragonkind (Gemini G-18): {1}, {T}: add two mana in any combination of colors for Dragon spells/abilities (v4); v3 unchanged.
+{
+  // 1. Orb alone (no lands) cannot pay for a Dragon spell in v4; v3 still gives 1 free mana.
+  for (const v of [3, 4]) {
+    const g = mk(v, 'reign-of-dragons', 'calling-all-angels');
+    put(g, 0, 'Orb of Dragonkind');
+    const dev = hand(g, 0, 'Shivan Devastator'); // {X}{R} (min {R})
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === dev.id);
+    const can = g.canPay(0, MTG.parseCost('{R}'), g.payCtx(dev));
+    check(`v${v}: Orb alone ${v >= 4 ? 'cannot' : 'still can'} pay {R} for Shivan Devastator`,
+      offered === (v < 4) && can === (v < 4), { offered, can });
+  }
+  // 2. Orb + lands: net +1 mana and 2 colored pips of any combination for Dragons in v4; v3 only gave 1 pip.
+  for (const v of [3, 4]) {
+    const g = mk(v, 'reign-of-dragons', 'calling-all-angels');
+    put(g, 0, 'Orb of Dragonkind');
+    put(g, 0, 'Island'); put(g, 0, 'Island'); put(g, 0, 'Island');
+    const ats = hand(g, 0, 'Atsushi, the Blazing Sky'); // {2}{R}{R}
+    const ok = g.canPay(0, MTG.parseCost('{2}{R}{R}'), g.payCtx(ats));
+    check(`v${v}: Orb + 3 Islands ${v >= 4 ? 'pays' : 'cannot pay'} Atsushi {2}{R}{R}`, ok === (v >= 4), ok);
+  }
+  {
+    const g = mk(4, 'reign-of-dragons', 'calling-all-angels');
+    const orb = put(g, 0, 'Orb of Dragonkind');
+    const p1 = put(g, 0, 'Plains'), p2 = put(g, 0, 'Plains');
+    const whelp = hand(g, 0, 'Firespitter Whelp'); // {2}{R}
+    const ats = hand(g, 0, 'Atsushi, the Blazing Sky'); // {2}{R}{R}
+    check('v4: Orb + 2 Plains pays {R}{U} (any combination of colors) and Firespitter Whelp {2}{R}, not Atsushi {2}{R}{R}',
+      g.canPay(0, MTG.parseCost('{R}{U}'), g.payCtx(whelp)) && g.canPay(0, MTG.parseCost('{2}{R}'), g.payCtx(whelp)) && !g.canPay(0, MTG.parseCost('{2}{R}{R}'), g.payCtx(ats)));
+    const paid = g.pay(0, MTG.parseCost('{2}{R}'), g.payCtx(whelp));
+    check('v4: paying Firespitter Whelp taps Orb + both Plains with empty pool',
+      paid && orb.tapped && p1.tapped && p2.tapped && Object.values(g.players[0].pool).every(n => n === 0),
+      { paid, tapped: [orb.tapped, p1.tapped, p2.tapped], pool: g.players[0].pool });
+  }
+  // 3. Orb cannot pay non-Dragon spells, cannot float outside a Dragon payment, and two Orbs cannot fund each other.
+  {
+    const g = mk(4, 'reign-of-dragons', 'calling-all-angels');
+    const orb = put(g, 0, 'Orb of Dragonkind');
+    put(g, 0, 'Plains');
+    const tempest = hand(g, 0, 'Dragon Tempest'); // {1}{R} Enchantment (not a Dragon)
+    const bolt = hand(g, 0, 'Lightning Bolt'); // {R}
+    const acts = g.legalActions(0);
+    const hasFloat = acts.some(a => a.type === 'float' && a.id === orb.id);
+    g.float(0, orb);
+    check('v4: Orb cannot pay non-Dragon spells and is never offered/usable as float',
+      !g.canPay(0, MTG.parseCost('{1}{R}'), g.payCtx(tempest)) && !g.canPay(0, MTG.parseCost('{R}'), g.payCtx(bolt)) && !hasFloat && !orb.tapped && Object.values(g.players[0].pool).every(n => n === 0),
+      { hasFloat, tapped: orb.tapped, pool: g.players[0].pool });
+    put(g, 0, 'Orb of Dragonkind'); // 2nd Orb + 1 Plains = net 2 mana (cannot chain Orbs)
+    const whelp = hand(g, 0, 'Firespitter Whelp'); // {2}{R}
+    const ats = hand(g, 0, 'Atsushi, the Blazing Sky'); // {2}{R}{R}
+    check('v4: 2 Orbs + 1 Plains cannot fund both Orbs for {2}{R}', !g.canPay(0, MTG.parseCost('{2}{R}'), g.payCtx(whelp)));
+    put(g, 0, 'Plains'); // 2 Orbs + 2 Plains = net 4 mana
+    check('v4: 2 Orbs + 2 Plains pays Atsushi {2}{R}{R}', g.canPay(0, MTG.parseCost('{2}{R}{R}'), g.payCtx(ats)));
+  }
+  // 4. Dragon activated abilities: Orb pays Lathliss {1}{R}, Scourge of Valkas {R}, Steel Hellkite {2} in v4; v3 unchanged.
+  for (const v of [3, 4]) {
+    const g = mk(v, 'reign-of-dragons', 'calling-all-angels');
+    put(g, 0, 'Orb of Dragonkind'); put(g, 0, 'Plains');
+    const lath = put(g, 0, 'Lathliss, Dragon Queen'); // {1}{R}: Dragons get +1/+0
+    const can = g.legalActions(0).some(a => a.type === 'ability' && a.id === lath.id);
+    check(`v${v}: Orb + Plains ${v >= 4 ? 'can' : 'cannot'} activate Lathliss {1}{R}`, can === (v >= 4), can);
+  }
+  {
+    const g = mk(4, 'reign-of-dragons', 'calling-all-angels');
+    const orb = put(g, 0, 'Orb of Dragonkind');
+    const lath = put(g, 0, 'Lathliss, Dragon Queen');
+    const scourge = put(g, 0, 'Scourge of Valkas'); // {R}: +1/+0
+    const hellkite = put(g, 0, 'Steel Hellkite'); // {2}: +1/+0
+    const noneAlone = !g.legalActions(0).some(a => a.type === 'ability' && [lath.id, scourge.id, hellkite.id].includes(a.id));
+    // Floating {R} alone + Orb pays Lathliss {1}{R}.
+    g.players[0].pool.R = 1;
+    const withPool = g.abilityUsable(0, lath, lath.def.abilities[0]) && g.pay(0, MTG.parseCost('{1}{R}'), { ability: lath.def.abilities[0], src: lath });
+    const poolEmpty = orb.tapped && Object.values(g.players[0].pool).every(n => n === 0);
+    orb.tapped = false;
+    const plains = put(g, 0, 'Plains');
+    const canAll = g.abilityUsable(0, lath, lath.def.abilities[0]) && g.abilityUsable(0, scourge, scourge.def.abilities[0]) && g.abilityUsable(0, hellkite, hellkite.def.abilities[0]);
+    const paidHellkite = g.pay(0, MTG.parseCost('{2}'), { ability: hellkite.def.abilities[0], src: hellkite });
+    check('v4: Orb pays Dragon abilities with floating mana or land (and never alone)',
+      noneAlone && withPool && poolEmpty && canAll && paidHellkite && orb.tapped && plains.tapped,
+      { noneAlone, withPool, poolEmpty, canAll, paidHellkite });
+  }
+  // 5. Full Control (stillPayable + payPrompted): Orb requires floating mana first, never leaks restricted mana.
+  {
+    const g = mk(4, 'reign-of-dragons', 'calling-all-angels');
+    const orb = put(g, 0, 'Orb of Dragonkind');
+    const plains = put(g, 0, 'Plains');
+    const scourge = put(g, 0, 'Scourge of Valkas');
+    const ctx = { ability: scourge.def.abilities[0], src: scourge };
+    const orbSrc = g.manaSources(0, ctx).find(s => s.o === orb);
+    const orbEmptyOk = g.stillPayable(0, MTG.parseCost('{R}'), ctx, orbSrc);
+    g.players[0].manualPay = true;
+    const it = g.payPrompted(0, MTG.parseCost('{R}'), ctx);
+    let r = it.next();
+    const firstChoices = r.value && r.value.kind === 'pay' ? r.value.sources.slice() : [];
+    if (firstChoices.includes(plains.id)) r = it.next(plains.id);
+    const secondChoices = !r.done && r.value.kind === 'pay' ? r.value.sources.slice() : [];
+    if (secondChoices.includes(orb.id)) r = it.next(orb.id);
+    while (!r.done) r = it.next(null);
+    check('v4: Full Control Scourge {R} with Plains + Orb taps Plains then Orb with no leaked restricted mana',
+      !orbEmptyOk && firstChoices.includes(plains.id) && !firstChoices.includes(orb.id) && secondChoices.includes(orb.id) && r.value === true && plains.tapped && orb.tapped && Object.values(g.players[0].pool).every(n => n === 0),
+      { orbEmptyOk, firstChoices, secondChoices, paid: r.value, pool: g.players[0].pool });
+  }
+  {
+    const g = mk(4, 'reign-of-dragons', 'calling-all-angels');
+    const orb = put(g, 0, 'Orb of Dragonkind');
+    const lands = [put(g, 0, 'Island'), put(g, 0, 'Island'), put(g, 0, 'Island')];
+    const ats = hand(g, 0, 'Atsushi, the Blazing Sky');
+    const ctx = g.payCtx(ats);
+    g.players[0].manualPay = true;
+    const it = g.payPrompted(0, MTG.parseCost('{2}{R}{R}'), ctx);
+    let r = it.next(), orbOfferedAfterLand = false;
+    if (!r.done && r.value.kind === 'pay') r = it.next(lands[0].id);
+    if (!r.done && r.value.kind === 'pay' && r.value.sources.includes(orb.id)) { orbOfferedAfterLand = true; r = it.next(orb.id); }
+    for (let k = 0; !r.done && k < 10; k++) r = it.next(r.value.sources[0]);
+    check('v4: Full Control Atsushi {2}{R}{R} with 3 Islands + Orb taps Island -> Orb -> 2 Islands cleanly',
+      orbOfferedAfterLand && r.value === true && orb.tapped && lands.every(l => l.tapped) && Object.values(g.players[0].pool).every(n => n === 0),
+      { orbOfferedAfterLand, paid: r.value, orbTapped: orb.tapped, landsTapped: lands.map(l => l.tapped), pool: g.players[0].pool });
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

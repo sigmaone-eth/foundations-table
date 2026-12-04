@@ -730,7 +730,7 @@
         let picked = null;
         for (const m of list) {
           if (m.cond && !m.cond(this, o, pid)) continue;
-          if (m.only && !(ctx.card && m.only(this, ctx.card, ctx))) continue;
+          if (m.only && !(ctx.card ? m.only(this, ctx.card, ctx) : (this.cfg.v >= 4 && ctx.ability && ctx.src && m.only(this, null, ctx)))) continue;
           if (m.needMana && ctx.noExtraCost) continue;
           picked = m; break;
         }
@@ -747,7 +747,9 @@
           if (monument && make === 'C' || (monument && /^C+$/.test(make))) units.push(['C']);
           const isLand = this.isT(o, 'Land');
           const rank = (isLand ? (this.v(o).supers.has('Basic') ? 1 : 2) : this.isCreature(o) ? 5 : 3) + (units[0].length > 1 ? 0.5 : 0) + (picked.sac ? 6 : 0) + (picked.only ? -0.2 : 0);
-          out.push({ o, units, rank, sac: !!picked.sac, restricted: !!picked.only, m: picked, net: picked.net, anyTwo: !!(this.cfg.v >= 4 && picked.anyTwo) });
+          const payOne = !!(this.cfg.v >= 4 && picked.payOne);
+          const fund = !payOne && (!picked.only || list.some(m => !m.only && !m.payOne && (!m.cond || m.cond(this, o, pid))));
+          out.push({ o, units, rank, sac: !!picked.sac, restricted: !!picked.only, m: picked, net: picked.net, anyTwo: !!(this.cfg.v >= 4 && picked.anyTwo), payOne, fund });
           continue;
         }
         if ((ctx.improvise && this.isT(o, 'Artifact')) || (ctx.waterbend && (this.isT(o, 'Artifact') || this.isCreature(o)))) out.push({ o, units: [['*imp']], rank: 7, improv: true });
@@ -758,52 +760,144 @@
     // Plans who pays what; pool first, then the cheapest sources. Colored pips go first.
     planPayment(pid, cost, ctx = {}) {
       const p = this.players[pid];
-      const pool = { ...p.pool };
-      const need = { ...cost };
-      for (const k of ['W', 'U', 'B', 'R', 'G', 'C']) { const u = Math.min(pool[k], need[k] || 0); pool[k] -= u; need[k] = (need[k] || 0) - u; }
-      const hybrids = [];
-      for (const pair of cost.h || []) { const k = pair.find(x => pool[x] > 0); if (k) pool[k]--; else hybrids.push(pair); }
-      let g = need.g || 0;
-      for (const k of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[k], g); pool[k] -= u; g -= u; }
-      const fresh = () => this.manaSources(pid, ctx).map(s => ({ ...s, left: s.units.slice(), used: false }));
-      let sources = fresh();
-      const greedy = () => {
-        for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) {
-          let n = need[col] || 0;
-          while (n > 0) {
-            let s = sources.find(x => x.used && x.left.some(u => u.includes(col)));
-            if (!s) s = sources.find(x => !x.used && !x.improv && x.left.some(u => u.includes(col)));
-            if (!s) return false;
-            s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1);
-            if (s.anyTwo) s.left = s.left.map(() => [col]);
-            n--;
+      const allSrc = this.manaSources(pid, ctx);
+      const payOnes = this.cfg.v >= 4 ? allSrc.filter(s => s.payOne) : [];
+      const baseSrc = payOnes.length ? allSrc.filter(s => !s.payOne) : allSrc;
+      const planBase = () => {
+        const pool = { ...p.pool };
+        const need = { ...cost };
+        for (const k of ['W', 'U', 'B', 'R', 'G', 'C']) { const u = Math.min(pool[k], need[k] || 0); pool[k] -= u; need[k] = (need[k] || 0) - u; }
+        const hybrids = [];
+        for (const pair of cost.h || []) { const k = pair.find(x => pool[x] > 0); if (k) pool[k]--; else hybrids.push(pair); }
+        let g = need.g || 0;
+        for (const k of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[k], g); pool[k] -= u; g -= u; }
+        const fresh = () => baseSrc.map(s => ({ ...s, left: s.units.slice(), used: false }));
+        let sources = fresh();
+        const greedy = () => {
+          for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) {
+            let n = need[col] || 0;
+            while (n > 0) {
+              let s = sources.find(x => x.used && x.left.some(u => u.includes(col)));
+              if (!s) s = sources.find(x => !x.used && !x.improv && x.left.some(u => u.includes(col)));
+              if (!s) return false;
+              s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1);
+              if (s.anyTwo) s.left = s.left.map(() => [col]);
+              n--;
+            }
           }
+          for (const pair of hybrids) {
+            const fits = x => x.left.some(u => u.some(k => pair.includes(k)));
+            const s = sources.find(x => x.used && fits(x)) || sources.find(x => !x.used && !x.improv && fits(x));
+            if (!s) return false;
+            const j = s.left.findIndex(u => u.some(k => pair.includes(k))), col = s.left[j].find(k => pair.includes(k));
+            s.used = true; s.left.splice(j, 1);
+            if (s.anyTwo) s.left = s.left.map(() => [col]);
+          }
+          return true;
+        };
+        // Greedy picks the cheapest source per pip and can paint itself into a corner with dual lands.
+        // When it fails, a small search tries the other assignments (cfg.v >= 4; older saves keep greedy only).
+        const search = () => {
+          const pips = [];
+          for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) for (let i = 0; i < (need[col] || 0); i++) pips.push([col]);
+          for (const pair of hybrids) pips.push(pair);
+          let budget = 20000;
+          const dfs = i => {
+            if (i === pips.length) return true;
+            if (--budget < 0) return false;
+            for (const s of [...sources.filter(x => x.used), ...sources.filter(x => !x.used && !x.improv)]) {
+              const j = s.left.findIndex(u => u.some(k => pips[i].includes(k)));
+              if (j < 0) continue;
+              const was = s.used, prev = s.left;
+              const cols = s.anyTwo ? prev[j].filter(k => pips[i].includes(k)) : [null];
+              for (const col of cols) {
+                const next = prev.slice(); next.splice(j, 1);
+                s.left = s.anyTwo ? next.map(() => [col]) : next;
+                s.used = true;
+                if (dfs(i + 1)) return true;
+              }
+              s.left = prev; s.used = was;
+            }
+            return false;
+          };
+          return dfs(0);
+        };
+        if (!greedy()) {
+          if (!(this.cfg.v >= 4)) return null;
+          sources = fresh();
+          if (!search()) return null;
         }
-        for (const pair of hybrids) {
-          const fits = x => x.left.some(u => u.some(k => pair.includes(k)));
-          const s = sources.find(x => x.used && fits(x)) || sources.find(x => !x.used && !x.improv && fits(x));
-          if (!s) return false;
-          const j = s.left.findIndex(u => u.some(k => pair.includes(k))), col = s.left[j].find(k => pair.includes(k));
-          s.used = true; s.left.splice(j, 1);
-          if (s.anyTwo) s.left = s.left.map(() => [col]);
+        while (g > 0) {
+          let s = sources.find(x => x.used && x.left.length);
+          if (!s) {
+            // Prefer sources that only make colorless for generic costs, keeping colored ones back.
+            const genericRank = x => x.rank - (x.units.every(u => u[0] === 'C') && !x.sac ? 2.5 : 0);
+            s = sources.filter(x => !x.used).sort((a, b) => genericRank(a) - genericRank(b))[0];
+          }
+          if (!s) return null;
+          s.used = true; s.left.shift(); g--;
         }
-        return true;
+        return { pool: { before: p.pool, after: pool }, sources: sources.filter(s => s.used) };
       };
-      // Greedy picks the cheapest source per pip and can paint itself into a corner with dual lands.
-      // When it fails, a small search tries the other assignments (cfg.v >= 4; older saves keep greedy only).
-      const search = () => {
-        const pips = [];
-        for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) for (let i = 0; i < (need[col] || 0); i++) pips.push([col]);
-        for (const pair of hybrids) pips.push(pair);
+      let best = planBase();
+      if (!payOnes.length || (best && !best.sources.some(s => s.sac))) return best;
+      // payOne sources (Orb of Dragonkind, cfg.v >= 4): consume {1} of unrestricted mana each to add 2 colored mana for ctx.
+      const genericRank = x => x.rank - (x.units.every(u => u[0] === 'C') && !x.sac ? 2.5 : 0);
+      const pips = [];
+      for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) for (let i = 0; i < (cost[col] || 0); i++) pips.push([col]);
+      for (const pair of cost.h || []) pips.push(pair);
+      const gNeed = cost.g || 0;
+      const planWithPayOne = k => {
+        const pool = { ...p.pool };
+        const active = payOnes.slice(0, k).map(s => ({ ...s, left: s.units.slice(), used: true }));
+        const rest = baseSrc.map(s => ({ ...s, left: s.units.slice(), used: false }));
+        const sig = s => (s.anyTwo ? '2:' : '') + (s.fund ? 'f:' : '') + (s.sac ? 's:' : '') + s.left.map(u => u.join('/')).join('+');
         let budget = 20000;
+        const finish = () => {
+          let poolN = 0; for (const c of ['C', 'W', 'U', 'B', 'R', 'G']) poolN += pool[c] || 0;
+          let remFund = poolN, remAll = poolN;
+          for (const s of rest) { remAll += s.left.length; if (s.fund) remFund += s.left.length; }
+          for (const s of active) remAll += s.left.length;
+          if (remFund < k || remAll < k + gNeed) return false;
+          let fk = k;
+          for (const c of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[c] || 0, fk); pool[c] -= u; fk -= u; }
+          while (fk > 0) {
+            const s = rest.find(x => x.used && x.fund && x.left.length) || rest.filter(x => !x.used && x.fund && x.left.length).sort((a, b) => genericRank(a) - genericRank(b))[0];
+            if (!s) return false;
+            s.used = true; s.left.shift(); fk--;
+          }
+          let gg = gNeed;
+          while (gg > 0) { const s = active.find(x => x.left.length); if (!s) break; s.left.shift(); gg--; }
+          for (const c of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[c] || 0, gg); pool[c] -= u; gg -= u; }
+          while (gg > 0) {
+            const s = rest.find(x => x.used && x.left.length) || rest.filter(x => !x.used && x.left.length).sort((a, b) => genericRank(a) - genericRank(b))[0];
+            if (!s) return false;
+            s.used = true; s.left.shift(); gg--;
+          }
+          return true;
+        };
         const dfs = i => {
-          if (i === pips.length) return true;
+          if (i === pips.length) return finish();
           if (--budget < 0) return false;
-          for (const s of [...sources.filter(x => x.used), ...sources.filter(x => !x.used && !x.improv)]) {
-            const j = s.left.findIndex(u => u.some(k => pips[i].includes(k)));
+          const seen = new Set();
+          for (const s of active) {
+            const j = s.left.findIndex(u => u.some(c => pips[i].includes(c)));
             if (j < 0) continue;
+            const key = 'a:' + sig(s); if (seen.has(key)) continue; seen.add(key);
+            const prev = s.left;
+            const next = prev.slice(); next.splice(j, 1); s.left = next;
+            if (dfs(i + 1)) return true;
+            s.left = prev;
+          }
+          for (const c of pips[i]) {
+            if ((pool[c] || 0) > 0) { pool[c]--; if (dfs(i + 1)) return true; pool[c]++; }
+          }
+          for (const s of [...rest.filter(x => x.used), ...rest.filter(x => !x.used && !x.improv)]) {
+            const j = s.left.findIndex(u => u.some(c => pips[i].includes(c)));
+            if (j < 0) continue;
+            const key = (s.used ? 'u:' : 'n:') + sig(s); if (seen.has(key)) continue; seen.add(key);
             const was = s.used, prev = s.left;
-            const cols = s.anyTwo ? prev[j].filter(k => pips[i].includes(k)) : [null];
+            const cols = s.anyTwo ? prev[j].filter(c => pips[i].includes(c)) : [null];
             for (const col of cols) {
               const next = prev.slice(); next.splice(j, 1);
               s.left = s.anyTwo ? next.map(() => [col]) : next;
@@ -814,24 +908,17 @@
           }
           return false;
         };
-        return dfs(0);
+        if (!dfs(0)) return null;
+        return { pool: { before: p.pool, after: pool }, sources: [...active, ...rest].filter(s => s.used) };
       };
-      if (!greedy()) {
-        if (!(this.cfg.v >= 4)) return null;
-        sources = fresh();
-        if (!search()) return null;
-      }
-      while (g > 0) {
-        let s = sources.find(x => x.used && x.left.length);
-        if (!s) {
-          // Prefer sources that only make colorless for generic costs, keeping colored ones back.
-          const genericRank = x => x.rank - (x.units.every(u => u[0] === 'C') && !x.sac ? 2.5 : 0);
-          s = sources.filter(x => !x.used).sort((a, b) => genericRank(a) - genericRank(b))[0];
+      for (let k = 1; k <= payOnes.length; k++) {
+        const alt = planWithPayOne(k);
+        if (alt && (!best || (!alt.sources.some(s => s.sac) && best.sources.some(s => s.sac)))) {
+          best = alt;
+          if (!best.sources.some(s => s.sac)) break;
         }
-        if (!s) return null;
-        s.used = true; s.left.shift(); g--;
       }
-      return { pool: { before: p.pool, after: pool }, sources: sources.filter(s => s.used) };
+      return best;
     }
     canPay(pid, cost, ctx) { return !!this.planPayment(pid, cost, ctx); }
     // True if n distinct objects from cands can be excluded (sacrificed/tapped/bounced) while leaving cost payable.
@@ -848,7 +935,7 @@
       // Group identical mana profiles so many copies (e.g. Treasures) don't explode combinations.
       const groups = [], idx = new Map();
       for (const o of manaCands) {
-        const s = byObj.get(o), key = s.units.map(u => u.join('/')).join('+') + (s.improv ? '|i' : '') + (s.anyTwo ? '|2' : '');
+        const s = byObj.get(o), key = s.units.map(u => u.join('/')).join('+') + (s.improv ? '|i' : '') + (s.anyTwo ? '|2' : '') + (s.payOne ? '|p' : '') + (s.fund ? '|f' : '');
         let g = idx.get(key); if (g === undefined) { g = groups.length; idx.set(key, g); groups.push([]); }
         groups[g].push(o);
       }
@@ -914,9 +1001,16 @@
       return true;
     }
     availableMana(pid, ctx = {}) {
-      let n = Object.values(this.players[pid].pool).reduce((a, b) => a + b, 0);
-      for (const s of this.manaSources(pid, ctx)) n += s.units.length;
-      return n;
+      const poolN = Object.values(this.players[pid].pool).reduce((a, b) => a + b, 0);
+      const srcs = this.manaSources(pid, ctx);
+      if (!(this.cfg.v >= 4)) { let n = poolN; for (const s of srcs) n += s.units.length; return n; }
+      let n = poolN, fund = poolN, payOnes = 0;
+      for (const s of srcs) {
+        if (s.payOne) { payOnes++; continue; }
+        n += s.units.length;
+        if (s.fund) fund += s.units.length;
+      }
+      return n + Math.min(payOnes, fund);
     }
     pay(pid, cost, ctx = {}) {
       const plan = this.planPayment(pid, cost, ctx);
@@ -957,10 +1051,34 @@
       p.pool = pool; src.o.tapped = was;
       return hit;
     }
+    unpaidCount(pid, cost) {
+      const pool = { ...this.players[pid].pool };
+      let t = 0, g = cost.g || 0;
+      for (const k of ['W', 'U', 'B', 'R', 'G', 'C']) { const u = Math.min(pool[k], cost[k] || 0); pool[k] -= u; t += (cost[k] || 0) - u; }
+      for (const pair of cost.h || []) { const k = pair.find(x => pool[x] > 0); if (k) pool[k]--; else t++; }
+      for (const k of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[k], g); pool[k] -= u; g -= u; }
+      return t + g;
+    }
+    // Picks 1 floating mana to pay a payOne source's {1} cost, sparing colors needed by cost.
+    payOnePoolKey(pool, cost) {
+      const hyb = (cost && cost.h) || [], needCol = k => ((cost && cost[k]) || 0), ord = ['C', 'W', 'U', 'B', 'R', 'G'];
+      const excess = ord.find(k => (pool[k] || 0) > needCol(k) && !hyb.some(p => p.includes(k) && !p.some(x => x !== k && (pool[x] || 0) > needCol(x))));
+      return excess || ord.find(k => (pool[k] || 0) > needCol(k)) || ['W', 'U', 'B', 'R', 'G', 'C'].find(k => (pool[k] || 0) > 0) || null;
+    }
     // Would tapping this source now still leave the cost payable? A land can make a color only for some spells.
     stillPayable(pid, cost, ctx, src) {
       if (src.anyTwo) return this.anyTwoColor(pid, src, cost, ctx) !== null;
       const p = this.players[pid], pool = p.pool;
+      if (this.cfg.v >= 4 && src.payOne) {
+        const k = this.payOnePoolKey(pool, cost);
+        if (!k) return false;
+        p.pool = { ...pool }; p.pool[k]--; src.o.tapped = true;
+        const add = Math.min(src.units.length, this.unpaidCount(pid, cost));
+        for (let i = 0; i < add; i++) p.pool[this.floatColor(pid, src.units[i], cost)]++;
+        const ok = this.canPay(pid, cost, ctx);
+        p.pool = pool; src.o.tapped = false;
+        return ok;
+      }
       p.pool = { ...pool }; src.o.tapped = true;
       for (const u of src.units) p.pool[this.floatColor(pid, u, cost)]++;
       const ok = this.canPay(pid, cost, ctx);
@@ -998,7 +1116,9 @@
         const colors = ['W', 'U', 'B', 'R', 'G', 'C'].filter(k => need[k] > 0);
         if (!colors.length && !need.g) break;
         const skipSrc = x => this.cfg.v >= 4 && ((ctx.exclude && ctx.exclude.includes(x.o)) || (ctx.src === x.o && ctx.ability && (ctx.ability.tap || ctx.ability.sac === 'self')));
-        const sources = this.manaSources(pid).filter(x => !x.improv && !skipSrc(x) && (need.g > 0 || x.units.some(u => colors.some(k => u.includes(k)))) && this.stillPayable(pid, cost, ctx, x)).map(x => x.o.id);
+        const payOnes = this.cfg.v >= 4 ? this.manaSources(pid, ctx).filter(x => x.payOne && !skipSrc(x)) : [];
+        const base = this.manaSources(pid), allSrc = payOnes.length ? base.concat(payOnes) : base;
+        const sources = allSrc.filter(x => !x.improv && !skipSrc(x) && (need.g > 0 || (payOnes.length && !x.restricted) || x.units.some(u => colors.some(k => u.includes(k)))) && this.stillPayable(pid, cost, ctx, x)).map(x => x.o.id);
         if (!sources.length) break;
         const a = yield { kind: 'pay', player: pid, prompt: `Pay ${costStr(need)}: tap your mana sources.`, cost: need, sources };
         const o = sources.includes(a) ? this.obj(a) : null;
@@ -1008,8 +1128,20 @@
       return this.pay(pid, cost, ctx);
     }
     float(pid, o, cost, ctx) {
-      const m = this.manaSources(pid).find(s => s.o === o);
-      if (!m || m.restricted) return;
+      let m = this.manaSources(pid).find(s => s.o === o);
+      if (!m && this.cfg.v >= 4 && cost && ctx) m = this.manaSources(pid, ctx).find(s => s.o === o && s.payOne);
+      if (!m || (m.restricted && !(this.cfg.v >= 4 && m.payOne && cost))) return;
+      if (this.cfg.v >= 4 && m.payOne) {
+        const k = this.payOnePoolKey(this.players[pid].pool, cost);
+        if (!k) return;
+        this.players[pid].pool[k]--;
+        o.tapped = true; this.fx('tap', { id: o.id });
+        if (m.sac) this.sacrifice(o);
+        const add = Math.min(m.units.length, this.unpaidCount(pid, cost));
+        for (let i = 0; i < add; i++) this.players[pid].pool[this.floatColor(pid, m.units[i], cost)]++;
+        this.touch();
+        return;
+      }
       const anyCol = m.anyTwo ? (this.anyTwoColor(pid, m, cost, ctx) || this.floatColor(pid, m.units[0], cost)) : null;
       o.tapped = true; this.fx('tap', { id: o.id });
       if (m.sac) this.sacrifice(o);
