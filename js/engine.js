@@ -692,6 +692,8 @@
       const grantAny = this.bf.some(o => o.controller === pid && this.adef(o).anyColorGrant), triple = this.bf.some(o => o.controller === pid && this.adef(o).tripleLands);
       for (const o of this.bf) {
         if (o.controller !== pid || o.tapped) continue;
+        // Its own {T} or "sacrifice this" is part of the cost, so it can't also make mana for it.
+        if (this.cfg.v >= 4 && ctx.src === o && ctx.ability && (ctx.ability.tap || ctx.ability.sac === 'self')) continue;
         if (this.isCreature(o) && o.sick && !this.has(o, 'Haste')) {
           if (!(ctx.improvise && this.isT(o, 'Artifact')) && !ctx.waterbend) continue;
         }
@@ -737,21 +739,51 @@
       for (const pair of cost.h || []) { const k = pair.find(x => pool[x] > 0); if (k) pool[k]--; else hybrids.push(pair); }
       let g = need.g || 0;
       for (const k of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[k], g); pool[k] -= u; g -= u; }
-      const sources = this.manaSources(pid, ctx).map(s => ({ ...s, left: s.units.slice(), used: false }));
-      for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) {
-        let n = need[col] || 0;
-        while (n > 0) {
-          let s = sources.find(x => x.used && x.left.some(u => u.includes(col)));
-          if (!s) s = sources.find(x => !x.used && !x.improv && x.left.some(u => u.includes(col)));
-          if (!s) return null;
-          s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1); n--;
+      const fresh = () => this.manaSources(pid, ctx).map(s => ({ ...s, left: s.units.slice(), used: false }));
+      let sources = fresh();
+      const greedy = () => {
+        for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) {
+          let n = need[col] || 0;
+          while (n > 0) {
+            let s = sources.find(x => x.used && x.left.some(u => u.includes(col)));
+            if (!s) s = sources.find(x => !x.used && !x.improv && x.left.some(u => u.includes(col)));
+            if (!s) return false;
+            s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1); n--;
+          }
         }
-      }
-      for (const pair of hybrids) {
-        const fits = x => x.left.some(u => u.some(k => pair.includes(k)));
-        const s = sources.find(x => x.used && fits(x)) || sources.find(x => !x.used && !x.improv && fits(x));
-        if (!s) return null;
-        s.used = true; s.left.splice(s.left.findIndex(u => u.some(k => pair.includes(k))), 1);
+        for (const pair of hybrids) {
+          const fits = x => x.left.some(u => u.some(k => pair.includes(k)));
+          const s = sources.find(x => x.used && fits(x)) || sources.find(x => !x.used && !x.improv && fits(x));
+          if (!s) return false;
+          s.used = true; s.left.splice(s.left.findIndex(u => u.some(k => pair.includes(k))), 1);
+        }
+        return true;
+      };
+      // Greedy picks the cheapest source per pip and can paint itself into a corner with dual lands.
+      // When it fails, a small search tries the other assignments (cfg.v >= 4; older saves keep greedy only).
+      const search = () => {
+        const pips = [];
+        for (const col of ['W', 'U', 'B', 'R', 'G', 'C']) for (let i = 0; i < (need[col] || 0); i++) pips.push([col]);
+        for (const pair of hybrids) pips.push(pair);
+        let budget = 20000;
+        const dfs = i => {
+          if (i === pips.length) return true;
+          if (--budget < 0) return false;
+          for (const s of [...sources.filter(x => x.used), ...sources.filter(x => !x.used && !x.improv)]) {
+            const j = s.left.findIndex(u => u.some(k => pips[i].includes(k)));
+            if (j < 0) continue;
+            const was = s.used, u = s.left.splice(j, 1)[0]; s.used = true;
+            if (dfs(i + 1)) return true;
+            s.left.splice(j, 0, u); s.used = was;
+          }
+          return false;
+        };
+        return dfs(0);
+      };
+      if (!greedy()) {
+        if (!(this.cfg.v >= 4)) return null;
+        sources = fresh();
+        if (!search()) return null;
       }
       while (g > 0) {
         let s = sources.find(x => x.used && x.left.length);
@@ -796,7 +828,7 @@
     stillPayable(pid, cost, ctx, src) {
       const p = this.players[pid], pool = p.pool;
       p.pool = { ...pool }; src.o.tapped = true;
-      for (const u of src.units) { const c = u.includes(p.ci[0]) ? p.ci[0] : u[0]; p.pool[c]++; }
+      for (const u of src.units) p.pool[this.floatColor(pid, u, cost)]++;
       const ok = this.canPay(pid, cost, ctx);
       p.pool = pool; src.o.tapped = false;
       return ok;
@@ -835,17 +867,36 @@
         const a = yield { kind: 'pay', player: pid, prompt: `Pay ${costStr(need)}: tap your mana sources.`, cost: need, sources };
         const o = sources.includes(a) ? this.obj(a) : null;
         if (!o) break;
-        this.float(pid, o);
+        this.float(pid, o, cost);
       }
       return this.pay(pid, cost, ctx);
     }
-    float(pid, o) {
+    float(pid, o, cost) {
       const m = this.manaSources(pid).find(s => s.o === o);
       if (!m || m.restricted) return;
       o.tapped = true; this.fx('tap', { id: o.id });
       if (m.sac) this.sacrifice(o);
-      for (const u of m.units) { const c = u.includes(this.players[pid].ci[0]) ? this.players[pid].ci[0] : u[0]; this.players[pid].pool[c]++; }
+      for (const u of m.units) this.players[pid].pool[this.floatColor(pid, u, cost)]++;
       this.touch();
+    }
+    // Which color a source that can make several makes when tapped by hand.
+    // Old games (cfg.v < 4) always took the commander's first color, or the first listed one.
+    floatColor(pid, u, cost) {
+      const p = this.players[pid];
+      if (u.length === 1) return u[0];
+      if (!(this.cfg.v >= 4)) return u.includes(p.ci[0]) ? p.ci[0] : u[0];
+      const real = u.filter(k => k !== '*imp');
+      if (cost) {
+        const need = this.unpaid(pid, cost);
+        const hit = real.find(k => need[k] > 0) || real.find(k => (cost.h || []).some(pair => pair.includes(k) && !pair.some(x => p.pool[x] > 0)));
+        if (hit) return hit;
+      }
+      // No cost yet: the color the cards in hand ask for most.
+      const want = {};
+      for (const c of p.hand) for (const k of real) { const n = (c.def.cost && c.def.cost[k]) || 0; want[k] = (want[k] || 0) + n; }
+      const best = real.slice().sort((a, b) => (want[b] || 0) - (want[a] || 0))[0];
+      if (best && want[best] > 0) return best;
+      return real.includes(p.ci[0]) ? p.ci[0] : real[0];
     }
 
     // ---- casting ----
@@ -986,7 +1037,7 @@
         if (!inStack) return;
         const w = it.ward.def; const pid = target.controller;
         let paid = false;
-        if (w.life) { if (this.players[pid].life > w.life && (yield* this.may(pid, `Ward: pay ${w.life} life or ${target.src.name} is countered?`, { ai: 'yes' }))) { this.lose(pid, w.life); paid = true; } }
+        if (w.life) { if ((this.cfg.v >= 4 ? this.players[pid].life >= w.life : this.players[pid].life > w.life) && (yield* this.may(pid, `Ward: pay ${w.life} life or ${target.src.name} is countered?`, { ai: 'yes' }))) { this.lose(pid, w.life); paid = true; } }
         else if (this.canPay(pid, w.mana) && (yield* this.may(pid, `Ward: pay ${costStr(w.mana)} or ${target.src.name} is countered?`, { ai: 'yes' }))) { paid = this.pay(pid, w.mana); }
         if (!paid) { this.say(`Ward counters ${target.src.name}.`); this.counterItem(target.item); }
         return;
@@ -1577,7 +1628,8 @@
         const seat = this.players[p];
         let ans = -1;
         // Watch games are never saved, and stopping here lets the table show each pass.
-        if (real.length || seat.kind !== 'ai' || this.cfg.mode === 'watch') ans = yield { kind: 'priority', player: p, actions: acts, step: this.phase };
+        const dec = { kind: 'priority', player: p, actions: acts, step: this.phase };
+        if (real.length || seat.kind !== 'ai' || this.cfg.mode === 'watch') ans = yield dec;
         if (ans === -1 || ans === null || ans === undefined) {
           passes++;
           if (passes >= this.live().length) {
@@ -1587,7 +1639,7 @@
           }
           p = this.nextSeat(p); continue;
         }
-        const a = acts[ans];
+        const a = (this.cfg.v >= 4 ? dec.actions : acts)[ans];
         if (!a) continue;
         yield* this.perform(p, a);
         passes = a.type === 'float' ? passes : 0;
@@ -1644,8 +1696,8 @@
       for (const o of this.bf) {
         if (o.controller !== pid) continue;
         o.sick = false;
-        if (o.counters.stun > 0 && o.tapped) { o.counters.stun--; continue; }
         const stay = this.bf.some(s => this.adef(s).keepTapped && this.adef(s).keepTapped(this, s, o));
+        if (o.counters.stun > 0 && o.tapped && !(this.cfg.v >= 4 && stay)) { o.counters.stun--; continue; }
         if (!stay && o.tapped) { o.tapped = false; this.fx('untap', { id: o.id }); this.emit('untapped', { obj: o }); }
       }
       this.touch();
@@ -1653,7 +1705,7 @@
       this.emit('upkeep', { player: pid });
       yield* this.priority();
       this.setPhase('draw');
-      if (!(this.turnNo === 1)) this.draw(pid);
+      if (!(this.turnNo === 1) || (this.cfg.v >= 4 && this.players.length > 2)) this.draw(pid);
       this.emit('drawStep', { player: pid });
       yield* this.priority();
       this.setPhase('main1');
@@ -1683,6 +1735,14 @@
       this.emptyPools();
       this.touch();
       yield* this.settle();
+      for (let guard = 0; this.cfg.v >= 4 && this.stack.length && !this.over && guard < 20; guard++) {
+        yield* this.priority();
+        if (this.over) return;
+        for (const o of this.bf) { o.damage = 0; o.dtDamage = false; }
+        this.temps = this.temps.filter(t => t.until !== 'eot');
+        this.emptyPools(); this.touch();
+        yield* this.settle();
+      }
       this.active = this.nextSeat(pid);
     }
     // The active player left mid-turn: clear what belonged to the turn and move on.

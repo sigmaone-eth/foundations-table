@@ -14,17 +14,22 @@
     if (x.key === 'manualPay') p.manualPay = !!x.n;
     g.touch();
   }
+  // After a correction the open priority prompt lists what is legal now. From cfg.v 4 the engine reads
+  // the answer from this refreshed list; older games read their original list, so their replays are unchanged.
+  function refresh(g, d) { if (d && d.kind === 'priority') d.actions = g.legalActions(d.player); }
   // st holds g, it, r, cfg, answers, manual and undo. The UI passes its own state object.
   function load(st, cfg, answers, manual = []) {
     const g = new root.MTG.Game(cfg); g.events = [];
     const it = g.main(); let r = it.next();
     const queue = manual.slice(), done = [];
+    // A correction while a priority prompt is open refreshes its list, the same as at the table.
+    const fix = () => { applyManual(g, queue.shift()); if (!r.done) refresh(g, r.value); };
     for (let i = 0; i < answers.length && !r.done; i++) {
-      while (queue.length && queue[0].at <= i) applyManual(g, queue.shift());
+      while (queue.length && queue[0].at <= i) fix();
       done.push(answers[i]);
       r = it.next(answers[i]);
     }
-    while (queue.length) applyManual(g, queue.shift());
+    while (queue.length) fix();
     g.events = [];
     Object.assign(st, { cfg, g, it, r, answers: done, manual: manual.slice(), undo: [] });
     return st;
@@ -46,5 +51,5 @@
     st.undo = keep;
     return true;
   }
-  root.MTG_UNDO = { load, feed, undo, applyManual };
+  root.MTG_UNDO = { load, feed, undo, applyManual, refresh };
 })(globalThis);
