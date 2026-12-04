@@ -202,6 +202,143 @@ const pick = (d, name) => d.options.findIndex(o => o.obj && o.label === name);
   check('Grasp exiles', v.zone === 'exile'); g.destroy(gf); t.settle();
   check('Grasp returns it', v.zone === 'bf', v.zone);
 }
+{ // A returned Grasp is a new permanent, even if its original trigger is still on the stack.
+  const t = new T(), g = t.g;
+  const first = t.put(1, 'Grave Titan'), second = t.put(1, 'Mire Triton');
+  const grasp = t.put(0, 'Grasp of Fate', { flush: false });
+  t.run(g.flushTriggers(), d => [d.options.findIndex(o => o.obj === first.id)]);
+  g.bounce(grasp);
+  t.run(g.enterBF(grasp, 0));
+  t.settle(d => d.target ? [d.options.findIndex(o => o.obj === second.id)] : undefined);
+  check('Grasp only links exile to the incarnation that entered', first.zone === 'bf' && second.zone === 'exile');
+}
+{
+  const t = new T(), g = t.g;
+  const eaten = t.hand(0, 'Eaten Alive'), victim = t.put(1, 'Mire Triton');
+  t.lands(0, 'Forest', 4);
+  g.players[0].pool.B = 1;
+  check('Eaten Alive needs two black mana for its mana option', !g.legalActions(0).some(a => a.id === eaten.id && a.type === 'cast'));
+  check('An invalid Eaten Alive cast spends no mana', !t.cast(0, eaten) && g.players[0].pool.B === 1 && g.bf.every(o => !o.tapped));
+  g.players[0].pool.B = 2;
+  check('Eaten Alive pays both black pips in a single payment', t.cast(0, eaten) && victim.zone === 'exile' && !g.players[0].pool.B && g.mine(0, o => o.tapped).length === 3);
+}
+{
+  const t = new T(), g = t.g;
+  g.cfg.v = 4;
+  t.lands(0, 'Plains', 2);
+  t.put(1, 'Mire Triton');
+  const spell = t.hand(0, 'Fateful Absence');
+  g.move(spell, 'lib');
+  t.put(0, "Dragonhawk, Fate's Tempest", { flush: false });
+  t.settle();
+  const granted = () => g.legalActions(0).some(a => a.id === spell.id && a.type === 'cast');
+  g.setPhase('end');
+  const during = granted();
+  g.turnNo++; g.active = 1; g.setPhase('upkeep');
+  check('Dragonhawk cards from the active turn expire after that end step', during && !granted());
+}
+{
+  const t = new T(), g = t.g;
+  const vampire = t.put(0, 'Sengir Vampire'), other = t.put(0, 'Sengir Vampire');
+  const shared = t.put(1, 'Bishop of Wings'), lethal = t.put(1, 'Mire Triton');
+  g.batch(() => {
+    g.dmg(vampire, shared, 1, { combat: true });
+    g.dmg(other, shared, 1, { combat: true });
+    g.dmg(vampire, lethal, 1, { combat: true });
+  });
+  t.settle();
+  check('Sengir notices lethal damage before state-based deaths', lethal.zone === 'gy' && vampire.counters['+1/+1'] === 1);
+  g.destroy(shared);
+  t.settle();
+  check('Sengir remembers each Vampire that damaged a creature this turn', vampire.counters['+1/+1'] === 2 && other.counters['+1/+1'] === 1);
+}
+{
+  const t = new T(), g = t.g;
+  const vessel = t.put(0, 'Infernal Vessel');
+  g.destroy(vessel);
+  t.settle();
+  check('Infernal Vessel returns as a Demon with two counters', vessel.zone === 'bf' && g.hasSub(vessel, 'Demon') && vessel.counters['+1/+1'] === 2);
+  g.destroy(vessel);
+  t.settle();
+  check('Infernal Vessel cannot return from a death as a Demon', vessel.zone === 'gy');
+  t.run(g.enterBF(vessel, 0));
+  check('A fresh Infernal Vessel has lost its previous Demon subtype', !g.hasSub(vessel, 'Demon'));
+  g.destroy(vessel);
+  t.settle();
+  check('A fresh Infernal Vessel can return again', vessel.zone === 'bf' && g.hasSub(vessel, 'Demon'));
+}
+{
+  const t = new T(), g = t.g;
+  const sacrificed = t.put(0, 'Ichor Wellspring'), bounced = t.put(0, 'Ichor Wellspring');
+  const destroyed = [t.put(0, 'Ichor Wellspring'), t.put(0, 'Ichor Wellspring')];
+  g.sacrifice(sacrificed);
+  t.settle();
+  check('Ichor Wellspring draws when sacrificed', g.handSize(0) === 1);
+  g.bounce(bounced);
+  g.destroyAll(o => g.isT(o, 'Artifact'));
+  t.settle();
+  check('Ichor Wellspring draws on simultaneous destruction and skips bounce', destroyed.every(o => o.zone === 'gy') && bounced.zone === 'hand' && g.handSize(0) === 4);
+}
+{
+  const t = new T(), g = t.g;
+  const duck = t.put(0, 'Turtle-Duck');
+  t.lands(0, 'Forest', 6);
+  g.addTemp(duck, { base: [3, 2] });
+  g.addCounter(duck, '+1/+1', 2);
+  g.pump(duck, 0, 1);
+  for (let i = 0; i < 2; i++) {
+    const action = g.legalActions(0).find(a => a.type === 'ability' && a.id === duck.id);
+    t.run(g.perform(0, action));
+    t.settle();
+  }
+  check('Turtle-Duck sets base power while retaining base toughness and bonuses', g.pow(duck) === 6 && g.tou(duck) === 5 && g.has(duck, 'Trample'));
+}
+{
+  const t = new T(), g = t.g;
+  g.cfg.v = 4;
+  t.lands(0, 'Swamp', 2);
+  const p = g.players[1], revealed = t.hand(1, 'Mire Triton'), unseen = t.hand(1, 'Grave Titan');
+  p.physical = true; p.physHand = 1;
+  let offered, revealedBy;
+  t.cast(0, t.hand(0, 'Dai Li Indoctrination'), d => {
+    if (d.prompt?.includes('Reveal your physical hand')) { revealedBy = d.player; return [d.options.findIndex(o => o.obj === revealed.id)]; }
+    if (d.prompt?.startsWith('Discard which')) offered = d.options.map(o => o.obj);
+  });
+  check('Dai Li only offers eligible cards reported from the physical hand', revealedBy === 1 && offered?.join() === String(revealed.id) && revealed.zone === 'gy' && unseen.zone === 'hand' && p.physHand === 0);
+}
+{
+  const t = new T(), g = t.g;
+  const exemplar = t.put(0, 'Exemplar of Light');
+  g.addCounter(exemplar, '+1/+1');
+  g.addCounter(exemplar, '+1/+1');
+  t.settle();
+  const first = g.handSize(0);
+  g.turnNo++;
+  g.addCounter(exemplar, '+1/+1');
+  t.settle();
+  check('Exemplar of Light draws once per turn even if counters arrive before resolution', first === 1 && g.handSize(0) === 2);
+}
+{
+  const t = new T(), g = t.g;
+  g.cfg.v = 4;
+  t.lands(0, 'Forest', 5);
+  const casterCreature = t.put(0, 'Grave Titan'), victim = t.put(1, 'Bishop of Wings');
+  const spell = t.hand(0, 'Monstrous Onslaught');
+  t.run(g.cast(0, spell), d => d.target ? [d.options.findIndex(o => o.obj === victim.id)] : undefined);
+  g.bounce(casterCreature);
+  t.settle();
+  check('Monstrous Onslaught uses casting-time power after a response', victim.zone === 'gy');
+}
+{
+  const t = new T(), g = t.g;
+  const mine = t.put(0, 'Mire Triton'), theirs = t.put(1, 'Grave Titan');
+  const destiny = t.hand(0, 'Angelic Destiny'), favor = t.hand(0, 'Fall from Favor');
+  const targets = card => g.targetOptions(card.def.spell.targets[0], { src: card, controller: 0 });
+  g.cfg.v = 3;
+  check('Legacy aura target lists keep their replay indices', targets(destiny).length === 1 && targets(destiny)[0] === mine && targets(favor).length === 1 && targets(favor)[0] === theirs);
+  g.cfg.v = 4;
+  check('Angelic Destiny and Fall from Favor can enchant either side', [destiny, favor].every(aura => targets(aura).includes(mine) && targets(aura).includes(theirs)));
+}
 { // Saga
   const t = new T('reign-of-dragons', 'wretched-ranks'); const g = t.g; t.lands(0, 'Mountain', 4); const s = t.hand(0, 'The Elder Dragon War');
   const bystander = t.put(1, 'Mire Triton');
@@ -981,6 +1118,26 @@ const lifes = g => g.players.map(p => p.life);
   }
 }
 // Cards that read differently with more than one opponent (found in the multiplayer audit).
+{
+  const t = new T4(), g = t.g;
+  t.put(0, 'Thopter Spy Network');
+  const a = t.put(0, 'Palladium Myr'), b = t.put(0, 'Palladium Myr'), c = t.put(0, 'Palladium Myr');
+  g.grant(a, ['Double strike']);
+  t.run(g.combatPhase(), d => d.kind === 'attackers' ? [[a.id, 1], [b.id, 1], [c.id, 2]] : undefined);
+  check('Thopter Spy Network draws once per opponent in each damage step', g.handSize(0) === 3 && g.players[1].life === 34 && g.players[2].life === 38);
+}
+{
+  const t = new T4(), g = t.g;
+  const sphere = t.put(0, 'Myr Battlesphere'), helper = t.put(0, 'Palladium Myr');
+  g.emit('attack', { obj: sphere, player: 0, defender: 2 });
+  t.run(g.flushTriggers());
+  g.grant(sphere, ['Lifelink']);
+  g.bounce(sphere);
+  t.run(g.enterBF(sphere, 0));
+  // Settle just the original attack trigger before putting the new ETB on the stack.
+  t.run(g.resolveTop(), d => d.kind === 'choose' ? [d.options.findIndex(o => o.obj === helper.id)] : undefined);
+  check('Myr Battlesphere uses the original defender and last known abilities after leaving', g.players[2].life === 39 && g.players[0].life === 41 && helper.tapped && g.pow(sphere) === 4);
+}
 { // Grasp of Fate takes up to one permanent from each opponent.
   const t = new T4(), g = t.g;
   const ms = [1, 2, 3].map(q => t.put(q, 'Palladium Myr'));

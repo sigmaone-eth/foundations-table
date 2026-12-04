@@ -101,7 +101,24 @@
     'Buzzard-Wasp Colony': { triggers: [etb(function* (g, c) { if (yield* sacFor(g, c.controller, artOrCr, 'Sacrifice an artifact or creature to draw a card?', c.src)) g.draw(c.controller); }), { on: 'dies', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && e.lki.hasCounters, *run(g, c) { for (const [k, n] of Object.entries(c.ev.lki.counters)) if (n > 0) g.addCounter(c.src, k, n); } }] },
     'Cat-Owl': { triggers: [attacks(function* (g, c) { g.untap(c.t[0]); }, { targets: [{ text: 'Untap target artifact or creature.', f: artOrCr, ai: 'good' }] })] },
     'Corrupt Court Official': { triggers: [etb(function* (g, c) { if (c.t[0]) yield* g.discard(c.t[0].id, 1); }, { targets: [T.opponent] })] },
-    'Dai Li Indoctrination': { spell: { modes: [{ text: 'Opponent reveals their hand; choose a nonland permanent card to discard', targets: [T.opponent], *run(g, c) { const p = c.t[0]; if (!p) return; const list = p.hand.filter(x => !x.def.types.includes('Land') && !x.def.types.includes('Instant') && !x.def.types.includes('Sorcery')); const pick = yield* g.pickCards(c.controller, list, `Discard which of ${p.name}'s cards?`, 1, 1, { ai: 'best' }); if (pick[0]) { g.say(`${p.name} discards ${pick[0].name}.`, 'discard'); g.move(pick[0], 'gy'); g.emit('discarded', { player: p.id, cards: pick }); } } }, { text: 'Earthbend 2', *run(g, c) { yield* g.earthbend(c.controller, 2); } }] } },
+    'Dai Li Indoctrination': { spell: { modes: [{ text: 'Opponent reveals their hand; choose a nonland permanent card to discard', targets: [T.opponent], *run(g, c) {
+      const p = c.t[0];
+      if (!p) return;
+      const reportHand = p.physical && g.cfg.v >= 4;
+      let list = p.hand.filter(x => !x.def.types.includes('Land') && !x.def.types.includes('Instant') && !x.def.types.includes('Sorcery'));
+      if (reportHand) {
+        if (!p.physHand) return;
+        list = yield* g.pickCards(p.id, list, 'Reveal your physical hand. Select every nonland permanent card you actually have in hand.', 0, p.physHand);
+      }
+      const pick = yield* g.pickCards(c.controller, list, `Discard which of ${p.name}'s cards?`, 1, 1, { ai: 'best' });
+      if (pick[0]) {
+        const card = pick[0];
+        g.say(`${p.name} discards ${card.name}.`, 'discard');
+        if (reportHand) g.tell(p.id, `Discard ${card.name} from your physical hand.`);
+        g.move(card, 'gy');
+        g.emit('discarded', { player: p.id, cards: pick });
+      }
+    } }, { text: 'Earthbend 2', *run(g, c) { yield* g.earthbend(c.controller, 2); } }] } },
     'Deserter\'s Disciple': { abilities: [{ tap: true, text: 'A small creature can\'t be blocked', targets: [{ text: 'Choose another creature you control with power 2 or less.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src && g.pow(o) <= 2, ai: 'good' }], *run(g, c) { g.grant(c.t[0], ['Unblockable']); }, ai: () => 0 }] },
     'Earth Kingdom Soldier': { triggers: [etb(function* (g, c) { for (const o of c.t[0] || []) g.addCounter(o, '+1/+1'); }, { targets: [{ ...T.mine, text: 'Up to two creatures get a +1/+1 counter.', n: 2, min: 0, ai: 'goodMany' }] })] },
     'Earth Rumble': { spell: { targets: [opt(T.mine), T.foe], ai: (g, pid) => (g.creatures(pid).length ? haveFoes(g, pid) : -1), *run(g, c) { yield* g.earthbend(c.controller, 2); if (c.t[0] && c.t[1]) g.fight(c.t[0], c.t[1]); } } },
@@ -160,7 +177,13 @@
     'Sokka, Lateral Strategist': { triggers: [attacks(function* (g, c) { g.draw(c.controller); }, { ifNow: g => !!g.combat && g.combat.attackers.length >= 2 })] },
     'Suki, Kyoshi Warrior': { cda: (g, o) => [g.creatures(o.controller).length, 4], triggers: [attacks(function* (g, c) { g.token(c.controller, 'Ally', 1, { tapped: true, attacking: true }); })] },
     'Toph, the Blind Bandit': { cda: (g, o) => [g.mine(o.controller, x => g.isT(x, 'Land')).reduce((n, x) => n + (x.counters['+1/+1'] || 0), 0), 3], triggers: [etb(function* (g, c) { yield* g.earthbend(c.controller, 2); })] },
-    'Turtle-Duck': { abilities: [{ mana: '{3}', text: 'Base power 4 and trample', *run(g, c) { g.addTemp(c.src, { base: [4, g.tou(c.src)], kw: ['Trample'] }); }, ai: pumpLate }] },
+    'Turtle-Duck': { abilities: [{ mana: '{3}', text: 'Base power 4 and trample', *run(g, c) {
+      if (c.src.zone !== 'bf') return;
+      // Read toughness during the base-setting pass, before counters and pumps are applied.
+      const base = [4, 0];
+      Object.defineProperty(base, 1, { get: () => g.tou(c.src) });
+      g.addTemp(c.src, { base, kw: ['Trample'] });
+    }, ai: pumpLate }] },
     'Waterbending Lesson': { spell: { ai: 'draw', *run(g, c) { g.draw(c.controller, 3); const two = { ...root.MTG.parseCost(''), g: 2 }, ctx = { waterbend: true }; if (g.canPay(c.controller, two, ctx) && (yield* g.may(c.controller, 'Waterbend {2} to keep all three cards?', { ai: 'yes' }))) { g.pay(c.controller, two, ctx); return; } yield* g.discard(c.controller, 1); } } },
     'Watery Grasp': { spell: { targets: [T.foe] }, keepTapped: (g, s, o) => g.attached(s) === o, abilities: [{ mana: '{5}', waterbend: true, text: "Shuffle enchanted creature into its owner's library", *run(g, c) { const t = g.attached(c.src); if (t) { const owner = t.owner; g.move(t, 'lib'); g.shuffleLib(owner); } }, ai: late }] },
     'Yuyan Archers': { triggers: [etb(askDiscardDraw)] },

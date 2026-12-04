@@ -31,6 +31,8 @@
   const landfall = (run, x = {}) => ({ on: 'etb', when: (g, s, e) => e.controller === s.controller && e.viaLand, run, ...x });
   const noncreature = (g, card) => !crC(card);
   const instantSorcery = (g, card) => isSpellCard(card);
+  const eatenAliveMana = MTG.parseCost('{3}{B}{B}');
+  const canPayEatenAlive = (g, card, pid) => g.canPay(pid, g.spellCost(pid, card, { alt: eatenAliveMana }), g.payCtx(card));
   const prowess = onCast(noncreature, function* (g, c) { g.pump(c.src, 1, 1); }, { text: 'Prowess' });
   // Conditions
   const raid = (g, s) => g.players[s.controller].attackedWith > 0;
@@ -104,7 +106,21 @@
     'Mardu Outrider': { spell: { addCost: { discard: 1 } } },
     'Savage Gorger': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => g.opps(s.controller).some(q => g.players[q].lostLifeTurn === g.turnNo) })] },
     'Skeleton Archer': { triggers: [etb(function* (g, c) { dmgTo(g, c.src, c.t[0], 1); }, { targets: [T.any] })] },
-    'Sengir Vampire': { triggers: [{ on: 'dmgObj', when: (g, s, e) => e.src === s, *run(g, c) { c.ev.obj.sengir = { id: c.src.id, turn: g.turnNo }; } }, { on: 'dies', when: (g, s, e) => e.obj.sengir && e.obj.sengir.id === s.id && e.obj.sengir.turn === g.turnNo && e.obj !== s, *run(g, c) { if (c.src.zone === 'bf') g.addCounter(c.src, '+1/+1'); } }] },
+    'Sengir Vampire': { triggers: [{ on: 'dmgObj', when(g, s, e) {
+      if (e.src === s) {
+        (e.obj.sengirHits ||= new Map()).set(s.id, { turn: g.turnNo, victimZcc: e.obj.zcc, sourceZcc: s.zcc });
+      }
+      return false; // Tracking damage is part of the dies condition, not a separate trigger.
+    } }, { on: 'dies', when(g, s, e) {
+      const hit = e.obj.sengirHits?.get(s.id);
+      const sourceZcc = s.zone === 'bf' ? s.zcc : s.zcc - 1;
+      return hit?.turn === g.turnNo && hit.victimZcc === e.obj.zcc - 1 && hit.sourceZcc === sourceZcc;
+    }, ifNow(g, s, e, c) {
+      c.sourceZcc = e.obj.sengirHits.get(s.id).sourceZcc;
+      return true;
+    }, *run(g, c) {
+      if (c.src.zone === 'bf' && c.src.zcc === c.sourceZcc) g.addCounter(c.src, '+1/+1');
+    } }] },
     'Soulhunter Rakshasa': { kw: ['CantBlock'], triggers: [etb(function* (g, c) { const p = c.t[0]; if (p) g.dmg(c.src, p, g.controlsSubLand(c.controller, 'Swamp')); }, { ifNow: (g, s) => s.castInfo && s.castInfo.from === 'hand', targets: [T.opponent] })] },
     'Nightmare': { cda: (g, o) => { const n = g.controlsSubLand(o.controller, 'Swamp'); return [n, n]; } },
     'Demon of Loathing': { triggers: [hitsPlayer(function* (g, c) { yield* g.sacChoose(c.ev.player, o => isC(g, o), 1, 'Sacrifice a creature (Demon of Loathing).'); })] },
@@ -320,7 +336,21 @@
   // ---------- Morbid Machinations (black-green) ----------
   Object.assign(S, {
     'Cackling Prowler': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: morbid })] },
-    'Infernal Vessel': { triggers: [dies(function* (g, c) { const o = c.src; if (o.zone !== 'gy') return; o.vesselDemon = true; yield* g.enterBF(o, o.owner, { counters: 2 }); g.say(`${o.name} returns as a Demon.`); }, { ifNow: (g, s) => !s.vesselDemon })] },
+    'Infernal Vessel': { *asEnters(g, o) {
+      if (o.vesselReturnZcc !== o.zcc) return;
+      delete o.vesselReturnZcc;
+      g.addTemp(o, { sub: ['Demon'], until: 'ltb' });
+    }, triggers: [dies(function* (g, c) {
+      const o = c.src;
+      if (o.zone !== 'gy' || o.zcc !== c.ev.vesselDeathZcc) return;
+      o.vesselReturnZcc = o.zcc + 1;
+      yield* g.enterBF(o, o.owner, { counters: 2 });
+      g.say(`${o.name} returns as a Demon.`);
+    }, { when(g, s, e) {
+      if (e.obj !== s || e.lki.subs.has('Demon')) return false;
+      e.vesselDeathZcc = s.zcc;
+      return true;
+    } })] },
     'Needletooth Pack': { triggers: [endStep(function* (g, c) { if (c.t[0]) g.addCounter(c.t[0], '+1/+1', 2); }, { ifNow: morbid, targets: [T.mine] })] },
     // Casting it from the graveyard by removing six counters is not modeled.
     'Quilled Greatwurm': { triggers: [{ on: 'dmgPlayer', when: (g, s, e) => e.combat && e.src.controller === s.controller && g.active === s.controller && e.src.zone === 'bf', *run(g, c) { g.addCounter(c.ev.src, '+1/+1', c.ev.n); } }, { on: 'dmgObj', when: (g, s, e) => e.combat && e.src.controller === s.controller && g.active === s.controller && e.src.zone === 'bf', *run(g, c) { g.addCounter(c.ev.src, '+1/+1', c.ev.n); } }] },
@@ -329,13 +359,14 @@
     'Wardens of the Cycle': { triggers: [endStep(function* (g, c) { const pid = c.controller; const a = yield* g.choose(pid, 'Wardens of the Cycle: choose one.', [{ label: 'Gain 2 life' }, { label: 'Draw a card and lose 1 life' }], 1, 1, { force: true, ai: g.players[pid].life > 8 ? 'second' : 'first' }); if (a[0] === 1) { g.draw(pid); g.lose(pid, 1); } else g.gain(pid, 2); }, { ifNow: morbid })] },
     'Undying Malice': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (o) o.onDie = { turn: g.turnNo, pid: c.controller, text: 'Undying Malice', *run(gg, x) { if (x.zone === 'gy') yield* gg.enterBF(x, x.owner, { tapped: true, counters: 1 }); } }; } } },
     'Eaten Alive': { spell: { targets: [{ text: 'Exile target creature.', f: isC, ai: 'bad' }], addCost: {
-      can: (g, card, pid) => g.creatures(pid).length > 0 || g.canPay(pid, MTG.parseCost('{4}{B}'), g.payCtx(card)),
+      can: (g, card, pid) => g.creatures(pid).length > 0 || canPayEatenAlive(g, card, pid),
       *fn(g, c) {
-        const pid = c.controller, canSac = g.creatures(pid).length > 0, canPay = g.canPay(pid, MTG.parseCost('{4}{B}'), g.payCtx(c.src));
+        const pid = c.controller, canSac = g.creatures(pid).length > 0, canPay = canPayEatenAlive(g, c.src, pid);
         const opts = [...(canSac ? [{ label: 'Sacrifice a creature' }] : []), ...(canPay ? [{ label: 'Pay {3}{B}' }] : [])]; if (!opts.length) return false;
         const a = opts.length > 1 ? yield* g.choose(pid, 'Eaten Alive: extra cost.', opts, 1, 1, { force: true, ai: 'first' }) : [0];
         if (opts[a[0] || 0].label.startsWith('Sacrifice')) { const pick = yield* g.sacChoose(pid, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.'); return pick.length > 0; }
-        return g.pay(pid, MTG.parseCost('{3}{B}'), g.payCtx(c.src));
+        c.alt = eatenAliveMana;
+        return true;
       } }, *run(g, c) { if (c.t[0]) g.exile(c.t[0]); } } },
     'Vampiric Rites': { abilities: [{ mana: '{1}{B}', sacFilter: (g, x) => isC(g, x), text: 'Sacrifice a creature: gain 1, draw', *run(g, c) { g.gain(c.controller, 1); g.draw(c.controller); }, ai: (g, s, pid) => (g.creatures(pid).some(o => o.token) && late(g, s, pid) ? 4 : 0) }] },
   });

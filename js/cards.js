@@ -85,7 +85,7 @@
   S['Angel of Finality'] = { triggers: [etb(function* (g, c) { const p = c.t[0]; if (p) for (const x of p.gy.slice()) g.move(x, 'exile'); }, { targets: [T.opponent] })] };
   S['Angel of Vitality'] = { lifeBonus: 1, statics: [{ f: self, cond: (g, s) => g.players[s.controller].life >= 25, pt: [2, 2] }] };
   S['Angel of the Ruins'] = { triggers: [etb(function* (g, c) { for (const o of c.t[0] || []) g.exile(o); }, { targets: [{ ...T.artEnch, text: 'Exile up to two artifacts or enchantments.', n: 2, min: 0 }] })] };
-  S['Angelic Destiny'] = { spell: { targets: [{ ...T.myCreature, text: 'Enchant which creature?' }], ai: 'aura' }, statics: [{ f: tooled.eq, pt: [4, 4], kw: ['Flying', 'First strike'], sub: ['Angel'] }], triggers: [{ on: 'dies', when: (g, s, e) => s.attachedTo === e.obj.id, *run(g, c) { if (c.src.zone === 'gy') { g.move(c.src, 'hand'); g.say(`${c.src.name} returns to hand.`); } } }] };
+  S['Angelic Destiny'] = { spell: { targets: [{ ...T.myCreature, f: (g, o, c) => g.cfg.v >= 4 ? isC(g, o) : T.myCreature.f(g, o, c), text: 'Enchant which creature?' }], ai: 'aura' }, statics: [{ f: tooled.eq, pt: [4, 4], kw: ['Flying', 'First strike'], sub: ['Angel'] }], triggers: [{ on: 'dies', when: (g, s, e) => s.attachedTo === e.obj.id, *run(g, c) { if (c.src.zone === 'gy') { g.move(c.src, 'hand'); g.say(`${c.src.name} returns to hand.`); } } }] };
   S['Angelic Field Marshal'] = { statics: [{ f: self, cond: (g, s) => g.controlsCommander(s.controller), pt: [2, 2] }, { f: mineAll(), cond: (g, s) => g.controlsCommander(s.controller), kw: ['Vigilance'] }] };
   S['Angelic Sleuth'] = { triggers: [{ on: 'ltb', when: (g, s, e) => e.obj !== s && e.controller === s.controller && e.lki.hasCounters, *run(g, c) { g.investigate(c.controller); } }] };
   S['Anger'] = { gyKw: { kw: ['Haste'], cond: (g, pid) => g.controlsSubLand(pid, 'Mountain') > 0 } };
@@ -189,8 +189,11 @@
     const run = function* (g, c) {
       const pid = c.controller, n = g.count(pid, o => isC(g, o) && g.pow(o) >= 4);
       const cards = yield* g.exileTop(pid, n);
-      untilEOTPlay(g, cards, pid, g.nextOwnTurn(pid));
-      if (cards.length) (g.delayedEnd = g.delayedEnd || []).push({ pid, afterTurn: g.active === pid && g.phase === 'end' ? g.turnNo : g.turnNo - 1, label: 'Dragonhawk', *run(gg) { const left = cards.filter(x => x.zone === 'exile').length; if (left) for (const q of gg.opps(pid)) gg.dmg(c.src, gg.players[q], left * 2); } });
+      const endStepStarted = g.phase === 'end' || (g.cfg.v >= 4 && g.phase === 'cleanup');
+      const currentEndStep = g.cfg.v >= 4 && g.active === pid && !endStepStarted;
+      untilEOTPlay(g, cards, pid, currentEndStep ? g.turnNo : g.nextOwnTurn(pid));
+      const afterTurn = g.active === pid && endStepStarted ? g.turnNo : g.turnNo - 1;
+      if (cards.length) (g.delayedEnd = g.delayedEnd || []).push({ pid, afterTurn, label: 'Dragonhawk', *run(gg) { const left = cards.filter(x => x.zone === 'exile').length; if (left) for (const q of gg.opps(pid)) gg.dmg(c.src, gg.players[q], left * 2); } });
     };
     return [etb(run), attacks(run)];
   })() };
@@ -219,10 +222,15 @@
   S['Endless Ranks of the Dead'] = { triggers: [upkeep(function* (g, c) { const n = g.count(c.controller, o => isC(g, o) && zombie(g, o)); g.token(c.controller, 'Zombie', Math.floor(n / 2)); })] };
   S['Eternal Taskmaster'] = { triggers: [attacks(function* (g, c) { const x = c.t[0]; if (!x) return; const cost = MTG.parseCost('{2}{B}'); if (g.canPay(c.controller, cost) && (yield* g.may(c.controller, `Pay {2}{B} to return ${x.name} to hand?`, { ai: 'yes', card: x.id }))) { g.pay(c.controller, cost); g.move(x, 'hand'); } }, { targets: [{ ...T.gyCreature, opt: true }] })] };
   S['Etherium Sculptor'] = { costMod: costLess((g, card) => isArtifactCard(card), 1) };
-  S['Exemplar of Light'] = { triggers: [{ on: 'gain', when: (g, s, e) => e.player === s.controller, *run(g, c) { g.addCounter(c.src, '+1/+1'); } }, { on: 'counter', when: (g, s, e) => e.obj === s && e.type === '+1/+1' && s.exemplarTurn !== g.turnNo, *run(g, c) { c.src.exemplarTurn = g.turnNo; g.draw(c.controller); } }] };
+  S['Exemplar of Light'] = { triggers: [{ on: 'gain', when: (g, s, e) => e.player === s.controller, *run(g, c) { g.addCounter(c.src, '+1/+1'); } }, { on: 'counter', when(g, s, e) {
+    if (e.obj !== s || e.type !== '+1/+1' || (s.exemplarTurn === g.turnNo && s.exemplarZcc === s.zcc)) return false;
+    s.exemplarTurn = g.turnNo;
+    s.exemplarZcc = s.zcc;
+    return true;
+  }, *run(g, c) { g.draw(c.controller); } }] };
   S['Exorcise'] = { spell: { targets: [{ text: 'Exile an artifact, enchantment, or creature with power 4 or greater.', f: (g, o) => g.isT(o, 'Artifact') || g.isT(o, 'Enchantment') || (isC(g, o) && g.pow(o) >= 4), ai: 'bad' }], *run(g, c) { g.exile(c.t[0]); } } };
   S["Ezuri's Predation"] = { spell: { ai: 'ezuri', *run(g, c) { const list = g.oppCreatures(c.controller); const toks = g.token(c.controller, 'Phyrexian Beast', list.length); list.forEach((o, i) => g.fight(toks[i], o)); } } };
-  S['Fall from Favor'] = { spell: { targets: [T.oppCreature] }, keepTapped: (g, s, o) => g.attached(s) === o && g.monarch !== o.controller, triggers: [etb(function* (g, c) { const t = g.attached(c.src) || (c.src.castInfo && c.src.castInfo.t[0]); if (t) g.tap(t); g.becomeMonarch(c.controller); })] };
+  S['Fall from Favor'] = { spell: { targets: [{ ...T.oppCreature, text: T.creature.text, f: (g, o, c) => g.cfg.v >= 4 ? isC(g, o) : T.oppCreature.f(g, o, c) }] }, keepTapped: (g, s, o) => g.attached(s) === o && g.monarch !== o.controller, triggers: [etb(function* (g, c) { const t = g.attached(c.src) || (c.src.castInfo && c.src.castInfo.t[0]); if (t) g.tap(t); g.becomeMonarch(c.controller); })] };
   S['Fateful Absence'] = { spell: { targets: [T.creature], *run(g, c) { const o = c.t[0]; if (o) { const ctl = o.controller; g.destroy(o); g.investigate(ctl); } } } };
   S['Firemane Commando'] = { triggers: [{ on: 'attackAll', when: (g, s, e) => e.player === s.controller && e.attackers.length >= 2, *run(g, c) { g.draw(c.controller); } }, { on: 'attackAll', when: (g, s, e) => g.multi && e.player !== s.controller && e.attackers.length >= 2 && !e.attackers.some(id => e.defenders[id] === s.controller), *run(g, c) { g.draw(c.ev.player); } }] };
   S['Firespitter Whelp'] = { triggers: [onCast((g, card) => !crC(card) || card.def.subs.includes('Dragon'), function* (g, c) { for (const q of g.opps(c.controller)) g.dmg(c.src, g.players[q], 1); })] };
@@ -247,7 +255,14 @@
   S['Goldlust Triad'] = { triggers: [combatHitsPlayer(function* (g, c) { g.token(c.controller, 'Treasure'); }), attacks(function* (g, c) { yield* g.myriad(c.src); }, { ifNow: g => g.multi })] };
   S['Goreclaw, Terror of Qal Sisma'] = { costMod: costLess((g, card) => crC(card) && +(card.def.p || 0) >= 4, 2), triggers: [attacks(function* (g, c) { g.addTemp(g.creatures(c.controller).filter(o => g.pow(o) >= 4), { pt: [1, 1], kw: ['Trample'] }); })] };
   S['Graaz, Unstoppable Juggernaut'] = { statics: [{ f: (g, s, o) => o !== s && o.controller === s.controller && isC(g, o), sub: ['Juggernaut'], base: [5, 3] }, { f: (g, s, o) => o.controller === s.controller && isC(g, o) && g.hasSub(o, 'Juggernaut'), kw: ['MustAttack'] }] };
-  S['Grasp of Fate'] = { triggers: [etb(function* (g, c) { for (const o of c.t) if (o) { (c.src.linkExile = c.src.linkExile || []).push(o.id); g.exile(o); } }, { targets: (g, c) => g.opps(c.controller).map(q => ({ text: g.multi ? `Exile up to one nonland permanent ${g.players[q].name} controls.` : 'Exile up to one nonland permanent an opponent controls.', opt: true, f: (gg, o) => o.controller === q && !gg.isT(o, 'Land'), ai: 'bad' })) })] };
+  S['Grasp of Fate'] = { triggers: [etb(function* (g, c) {
+    if (c.src.zone !== 'bf' || c.src.zcc !== c.ev.graspZcc) return;
+    for (const o of c.t) if (o) { (c.src.linkExile ||= []).push(o.id); g.exile(o); }
+  }, { when(g, s, e) {
+    if (e.obj !== s) return false;
+    e.graspZcc = s.zcc;
+    return true;
+  }, targets: (g, c) => g.opps(c.controller).map(q => ({ text: g.multi ? `Exile up to one nonland permanent ${g.players[q].name} controls.` : 'Exile up to one nonland permanent an opponent controls.', opt: true, f: (gg, o) => o.controller === q && !gg.isT(o, 'Land'), ai: 'bad' })) })] };
   S['Grave Titan'] = { triggers: [etb(function* (g, c) { g.token(c.controller, 'Zombie', 2); }), attacks(function* (g, c) { g.token(c.controller, 'Zombie', 2); })] };
   S['Graveborn Muse'] = { triggers: [upkeep(function* (g, c) { const n = g.count(c.controller, o => isC(g, o) && zombie(g, o)); g.draw(c.controller, n); g.lose(c.controller, n); })] };
   S['Gravecrawler'] = { kw: ['CantBlock'], gyCast: (g, card, pid) => g.count(pid, o => isC(g, o) && zombie(g, o)) > 0 };
@@ -281,7 +296,7 @@
     return card;
   }
   S['Hulking Raptor'] = { triggers: [{ on: 'main1', when: (g, s, e) => e.player === s.controller, *run(g, c) { g.players[c.controller].pool.G += 2; g.touch(); g.say('Hulking Raptor adds {G}{G}.'); } }] };
-  S['Ichor Wellspring'] = { triggers: [etb(function* (g, c) { g.draw(c.controller); }), { on: 'toGy', when: (g, s, e) => e.obj === s, *run(g, c) { g.draw(c.controller); } }] };
+  S['Ichor Wellspring'] = { triggers: [etb(function* (g, c) { g.draw(c.controller); }), { on: 'ltb', when: (g, s, e) => e.obj === s && e.to === 'gy', *run(g, c) { g.draw(c.ev.controller); } }] };
   S['Ilysian Caryatid'] = { mana: [{ make: '**', cond: (g, o, pid) => g.hasPower4(pid), anyTwo: true }, { make: '*' }] };
   S['Infernal Idol'] = { abilities: [{ mana: '{1}{B}{B}', tap: true, sac: 'self', text: 'Sacrifice: draw two, lose 2', *run(g, c) { g.draw(c.controller, 2); g.lose(c.controller, 2); }, ai: (g, s, pid) => (g.handSize(pid) <= 1 && AI.mainLate(g, s, pid) ? 3 : 0) }] };
   S['Inspiring Overseer'] = { triggers: [etb(function* (g, c) { g.gain(c.controller, 1); g.draw(c.controller); })] };
@@ -351,8 +366,13 @@
     e.defender = q; g.touch(); g.say(`${a.name} now attacks ${g.players[q].name}.`, 'attack');
   }, { ifNow: g => g.multi && g.phase === 'attackers' && !!g.combat && g.combat.attackers.length > 0, targets: [{ text: 'Choose an attacking creature to redirect.', opt: true, f: (g, o) => g.attacking(o), ai: 'bad' }] })] };
   S['Moan of the Unhallowed'] = { spell: { ai: 'token', *run(g, c) { g.token(c.controller, 'Zombie', 2); } } };
-  S['Monstrous Onslaught'] = { spell: { ai: 'onslaught', targets: [{ text: 'Choose creatures to split the damage among.', f: (g, o, c) => isC(g, o), n: 6, min: 0, ai: 'badMany' }], *run(g, c) {
-    let left = g.maxPower(c.controller); const list = c.t[0] || [];
+  S['Monstrous Onslaught'] = { spell: { ai: 'onslaught', targets: [{ text: 'Choose creatures to split the damage among.', f(g, o, c) {
+    // The target selection runs during casting even when the spell is cast for free.
+    if (g.cfg.v >= 4 && c.src?.zone === 'stack-pending' && c.onslaughtPower === undefined) c.onslaughtPower = g.maxPower(c.controller);
+    return isC(g, o);
+  }, n: 6, min: 0, ai: 'badMany' }], *run(g, c) {
+    let left = c.onslaughtPower ?? g.maxPower(c.controller);
+    const list = c.t[0] || [];
     for (let i = 0; i < list.length && left > 0; i++) {
       const o = list[i];
       const n = i === list.length - 1 ? left : yield { kind: 'number', player: c.controller, prompt: `Damage to ${o.name}? (${left} left)`, min: 0, max: left, ai: 'lethal', obj: o.id };
@@ -366,8 +386,18 @@
     if (!list.length) return;
     const pick = yield* g.chooseObjs(c.controller, list, 'Tap any number of untapped Myr to pump and burn.', 0, list.length, { ai: 'all' });
     pick.forEach(o => g.tap(o)); const n = pick.length;
-    if (n && c.src.zone === 'bf') { g.pump(c.src, n, 0); const e = g.attackEntry(c.src); g.dmg(c.src, g.players[e && e.defender !== undefined ? e.defender : g.opp(c.controller)], n); }
-  })] };
+    if (!n) return;
+    const samePermanent = c.src.zone === 'bf' && c.src.zcc === c.ev.battlesphereZcc;
+    if (samePermanent) g.pump(c.src, n, 0);
+    const lki = samePermanent ? undefined : c.src.lastLki;
+    const source = samePermanent ? c.src : { ...c.src, zone: 'none', controller: lki?.controller ?? c.controller };
+    const defender = g.players[c.ev.defender ?? g.opp(c.controller)];
+    if (defender && !defender.out) g.dmg(source, defender, n, { lki });
+  }, { when(g, s, e) {
+    if (e.obj !== s) return false;
+    e.battlesphereZcc = s.zcc;
+    return true;
+  } })] };
   S['Myr Retriever'] = { triggers: [diesSelf(function* (g, c) { if (c.t[0]) g.move(c.t[0], 'hand'); }, { targets: (g, c) => [{ zone: 'gy', own: true, text: 'Return another artifact card to hand.', f: (gg, o) => isArtifactCard(o) && o !== c.src, ai: 'bestCard' }] })] };
   S['Necrotic Hex'] = { spell: { ai: 'hex', *run(g, c) { for (const pid of g.apnap()) yield* g.sacChoose(pid, o => isC(g, o), 6, 'Sacrifice six creatures.'); g.token(c.controller, 'Zombie', 6, { tapped: true }); } } };
   S['Negate'] = { spell: { ai: 'counter', targets: [{ spell: true, text: 'Counter which noncreature spell?', f: (g, o) => !crC(o), ai: 'bad' }], *run(g, c) { const it = c.t[0] && g.stackItemOf(c.t[0]); if (it) g.counterItem(it); } } };
@@ -494,7 +524,15 @@
     } else yield* g.discard(c.controller, 2);
   } } };
   S['Thopter Fabricator'] = { triggers: [{ on: 'draw', when: (g, s, e) => e.player === s.controller && e.nth === 2, *run(g, c) { g.token(c.controller, 'Thopter'); } }] };
-  S['Thopter Spy Network'] = { triggers: [upkeep(function* (g, c) { g.token(c.controller, 'Thopter'); }, { cond: (g, s) => g.count(s.controller, o => g.isT(o, 'Artifact')) > 0 }), { on: 'dmgPlayer', when: (g, s, e) => e.combat && e.src.controller === s.controller && e.src.zone === 'bf' && g.isT(e.src, 'Artifact') && g.isCreature(e.src) && s.spyStep !== g.turnNo + g.phase + (g.combat.fsDone ? 'r' : 'f'), ifNow: (g, s) => { s.spyStep = g.turnNo + g.phase + (g.combat && g.combat.fsDone ? 'r' : 'f'); return true; }, *run(g, c) { g.draw(c.controller); } }] };
+  S['Thopter Spy Network'] = { triggers: [upkeep(function* (g, c) { g.token(c.controller, 'Thopter'); }, { cond: (g, s) => g.count(s.controller, o => g.isT(o, 'Artifact')) > 0 }), { on: 'dmgPlayer', when(g, s, e) {
+    if (!e.combat || e.src.controller !== s.controller || e.src.zone !== 'bf' || !g.isT(e.src, 'Artifact') || !isC(g, e.src)) return false;
+    // Combat damage uses one event batch for each first-strike or regular damage step.
+    const step = e.together ?? `${g.turnNo}:${g.phase}:${!!g.combat?.fsDone}`;
+    if (s.spyHits?.step !== step || s.spyHits.zcc !== s.zcc) s.spyHits = { step, zcc: s.zcc, players: new Set() };
+    if (s.spyHits.players.has(e.player)) return false;
+    s.spyHits.players.add(e.player);
+    return true;
+  }, *run(g, c) { g.draw(c.controller); } }] };
   S['Thought Monitor'] = { triggers: [etb(function* (g, c) { g.draw(c.controller, 2); })] };
   S['Thought Vessel'] = { noMaxHand: true };
   S['Thoughtcast'] = { spell: { ai: 'draw', *run(g, c) { g.draw(c.controller, 2); } } };
