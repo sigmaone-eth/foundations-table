@@ -97,5 +97,51 @@ for (const v of [3, 4]) {
   const it = g.settle(); let r = it.next(); for (let n = 0; !r.done && n < 20; n++) r = it.next(r.value.kind === 'choose' ? [0] : -1);
   check('v4: Grasp exile ends when its owner leaves', foe.zone === 'bf', foe.zone);
 }
+// Active player eliminated mid-turn (CR 800.4j): v4 finishes the turn and resolves the stack; v3 skips to the next turn.
+for (const v of [3, 4]) {
+  const decks = ['wretched-ranks', 'calling-all-angels', 'keen-engineering'];
+  const g = new Game({ seed: 13, first: 0, v, seats: decks.map((deck, i) => ({ deck, kind: 'human', name: 'P' + i })), maxTurns: 3 });
+  for (const p of g.players) { p.hand.forEach(c => { c.zone = 'lib'; p.lib.push(c); }); p.hand = []; }
+  g.players[0].life = 3;
+  const bear = put(g, 1, Object.keys(MTG_ORACLE).find(n => /^Creature/.test(MTG_ORACLE[n].type) && !MTG_ORACLE[n].text));
+  bear.damage = 1; g.pump(bear, 2, 2);
+  put(g, 1, 'Mountain'); hand(g, 1, 'Lightning Bolt'); hand(g, 1, 'Mountain');
+  put(g, 2, 'Mountain'); hand(g, 2, 'Lightning Bolt');
+  const it = g.main(); let r = it.next();
+  let bCast = false, cCast = false, boltTurn = null, firstAfterOut = null, askedDead = false, sawEnd = false, bHadLandT1 = false, keptEotInMain = false;
+  for (let guard = 0; !r.done && guard < 400; guard++) {
+    const d = r.value;
+    if (d.kind === 'mulligan') { r = it.next(true); continue; }
+    if (g.players[d.player].out) askedDead = true;
+    if (g.players[0].out && firstAfterOut === null && d.kind === 'priority') firstAfterOut = d.player;
+    if (g.players[0].out && g.turnNo === 1 && g.phase === 'main1' && d.kind === 'priority' && d.player === 1) {
+      if (d.actions.some(a => a.type === 'land')) bHadLandT1 = true;
+      if (bear.damage === 1 && g.temps.length > 0) keptEotInMain = true;
+    }
+    if (g.players[0].out && g.turnNo === 1 && g.phase === 'end') sawEnd = true;
+    if (boltTurn === null && g.players[2].life === 37) boltTurn = g.turnNo;
+    if (g.turnNo >= 2 && boltTurn !== null) break;
+    if (d.kind === 'priority' && g.turnNo === 1 && g.phase === 'upkeep') {
+      if (d.player === 1 && !bCast) {
+        const i = d.actions.findIndex(a => a.type === 'cast' && /Lightning Bolt/.test(a.label));
+        if (i >= 0) { bCast = true; r = it.next(i); continue; }
+      }
+      if (d.player === 2 && bCast && !cCast) {
+        const i = d.actions.findIndex(a => a.type === 'cast' && /Lightning Bolt/.test(a.label));
+        if (i >= 0) { cCast = true; r = it.next(i); continue; }
+      }
+    }
+    if (d.kind === 'choose' && d.target) {
+      const want = d.player === 1 ? 'P2' : 'P0';
+      const idx = d.options.findIndex(o => o.label === want);
+      r = it.next([idx >= 0 ? idx : 0]); continue;
+    }
+    r = it.next(d.kind === 'priority' ? -1 : d.kind === 'choose' ? [0] : []);
+  }
+  if (boltTurn === null && g.players[2].life === 37) boltTurn = g.turnNo;
+  check(`v${v}: B's spell resolves on turn ${v >= 4 ? 1 : 2} when A dies in response`, boltTurn === (v >= 4 ? 1 : 2), { boltTurn, turnNo: g.turnNo, life: g.players.map(p => p.life) });
+  check(`v${v}: after A leaves, priority starts at B and never asks A`, firstAfterOut === 1 && !askedDead && g.active === 1, { firstAfterOut, askedDead, active: g.active, sawEnd });
+  if (v >= 4) check('v4: remaining steps keep eot/damage until cleanup, no active actions for A or B', g.players[0].drewThisTurn === 0 && !g.players[0].drewFromEmpty && sawEnd && !bHadLandT1 && keptEotInMain && bear.damage === 0 && g.temps.length === 0, { drew: g.players[0].drewThisTurn, sawEnd, bHadLandT1, keptEotInMain, dmg: bear.damage, temps: g.temps.length });
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

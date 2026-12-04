@@ -1145,7 +1145,8 @@
             this.say(`${w.name} wins: last player standing.`, 'over');
             throw new GameEnd();
           }
-          if (activeOut) throw new TurnEnd();
+          // From cfg.v 4, the turn continues without an active player (CR 800.4j) instead of throwing out.
+          if (activeOut && !(this.cfg.v >= 4)) throw new TurnEnd();
           return;
         }
       }
@@ -1165,20 +1166,21 @@
       p.out = { turn: this.turnNo, reason }; p.place = place;
       if (this.live().length === 1) this.live()[0].place = 1;
       const gone = o => o.owner === pid;
-      for (const o of this.bf) if (!gone(o) && o.controller === pid) o.controller = o.owner;
+      for (const o of this.bf) if (!gone(o) && o.controller === pid) { o.controller = o.owner; if (this.cfg.v >= 4 && this.combat) this.removeFromCombat(o); }
       // "Until this leaves the battlefield" exiles end when it leaves the game with its owner (v4).
       if (this.cfg.v >= 4) for (const o of this.bf) if (gone(o) && o.linkExile && !this.adef(o).keepLink) this.pendingReturn(o);
       for (const o of this.objs.values()) if (gone(o)) o.zone = 'gone';
       this.bf = this.bf.filter(o => !gone(o));
       this.stack = this.stack.filter(s => s.controller !== pid && !(s.src && gone(s.src)));
       this.pending = this.pending.filter(t => t.controller !== pid);
+      if (this.cfg.v >= 4 && this.delayedEnd) this.delayedEnd = this.delayedEnd.filter(d => d.pid !== pid);
       for (const q of this.players) for (const z of ['lib', 'hand', 'gy', 'exile', 'command']) q[z] = q[z].filter(o => !gone(o));
       for (const k in p.pool) p.pool[k] = 0;
       if (this.combat) {
         this.combat.attackers = this.combat.attackers.filter(e => this.obj(e.id).zone === 'bf' && e.defender !== pid);
         for (const e of this.combat.attackers) e.blockers = e.blockers.filter(b => this.obj(b).zone === 'bf');
       }
-      if (this.monarch === pid) { this.monarch = null; const heir = pid === this.active ? this.nextSeat(pid) : this.active; this.becomeMonarch(heir); }
+      if (this.monarch === pid) { this.monarch = null; const heir = pid === this.active || (this.cfg.v >= 4 && this.players[this.active].out) ? this.nextSeat(pid) : this.active; if (!(this.cfg.v >= 4 && this.players[heir].out)) this.becomeMonarch(heir); }
       this.say(`${p.name} is out of the game: ${reason}.`, 'over');
       this.fx('eliminated', { pid, place });
       this.touch();
@@ -1473,7 +1475,7 @@
       this.emit('beginCombat', { player: pid });
       yield* this.priority();
       this.setPhase('attackers');
-      const options = this.creatures(pid).filter(o => this.canAttack(o));
+      const options = this.cfg.v >= 4 && this.players[pid].out ? [] : this.creatures(pid).filter(o => this.canAttack(o));
       if (options.length) {
         // taxBy: what each attacker pays, by the player it attacks. tax is that for the default defender.
         const taxBy = Object.fromEntries(defenders.map(d => [d, this.attackTax(pid, d)]));
@@ -1648,7 +1650,7 @@
         const dec = { kind: 'priority', player: p, actions: acts, step: this.phase };
         if (real.length || seat.kind !== 'ai' || this.cfg.mode === 'watch') ans = yield dec;
         if (ans === -1 || ans === null || ans === undefined) {
-          passes++;
+          if (!(this.cfg.v >= 4 && seat.out)) passes++;
           if (passes >= this.live().length) {
             if (this.stack.length) { yield* this.resolveTop(); passes = 0; p = this.active; yield* this.settle(); continue; }
             this.emptyPools();
@@ -1722,29 +1724,33 @@
       this.emit('upkeep', { player: pid });
       yield* this.priority();
       this.setPhase('draw');
-      if (!(this.turnNo === 1) || (this.cfg.v >= 4 && this.players.length > 2)) this.draw(pid);
+      if (!(this.cfg.v >= 4 && p.out) && (!(this.turnNo === 1) || (this.cfg.v >= 4 && this.players.length > 2))) this.draw(pid);
       this.emit('drawStep', { player: pid });
       yield* this.priority();
       this.setPhase('main1');
-      this.sagaAdvance(pid);
+      if (!(this.cfg.v >= 4 && p.out)) this.sagaAdvance(pid);
       this.emit('main1', { player: pid });
       yield* this.priority();
       yield* this.combatPhase();
       this.setPhase('main2');
       yield* this.priority();
       this.setPhase('end');
-      if (this.monarch === pid) { this.say(`${p.name} draws as the monarch.`); this.draw(pid); }
-      for (const d of (this.delayedEnd || []).filter(x => x.pid === pid && x.afterTurn < this.turnNo)) {
-        this.delayedEnd.splice(this.delayedEnd.indexOf(d), 1);
-        this.stack.push({ kind: 'trigger', src: p.commanderId ? this.obj(p.commanderId) : null, controller: pid, label: d.label, c: { controller: pid, t: [] }, specs: [], run: d.run });
-        this.fxStack(this.stack[this.stack.length - 1]);
+      if (!(this.cfg.v >= 4 && p.out)) {
+        if (this.monarch === pid) { this.say(`${p.name} draws as the monarch.`); this.draw(pid); }
+        for (const d of (this.delayedEnd || []).filter(x => x.pid === pid && x.afterTurn < this.turnNo)) {
+          this.delayedEnd.splice(this.delayedEnd.indexOf(d), 1);
+          this.stack.push({ kind: 'trigger', src: p.commanderId ? this.obj(p.commanderId) : null, controller: pid, label: d.label, c: { controller: pid, t: [] }, specs: [], run: d.run });
+          this.fxStack(this.stack[this.stack.length - 1]);
+        }
       }
       this.emit('endStep', { player: pid });
       yield* this.priority();
       this.setPhase('cleanup');
-      const max = this.bf.some(o => o.controller === pid && this.adef(o).noMaxHand) ? 99 : 7;
-      const over = this.handSize(pid) - max;
-      if (over > 0) yield* this.discard(pid, over, `Discard down to ${max} cards.`);
+      if (!(this.cfg.v >= 4 && p.out)) {
+        const max = this.bf.some(o => o.controller === pid && this.adef(o).noMaxHand) ? 99 : 7;
+        const over = this.handSize(pid) - max;
+        if (over > 0) yield* this.discard(pid, over, `Discard down to ${max} cards.`);
+      }
       for (const o of this.bf) { o.damage = 0; o.dtDamage = false; }
       this.temps = this.temps.filter(t => t.until !== 'eot');
       for (const o of this.bf.slice()) if (o.copyTemp) { o.copyDef = null; o.copyTemp = false; }
