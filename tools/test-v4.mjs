@@ -211,5 +211,65 @@ for (const v of [3, 4]) {
     check("v4: surviving Elk'd Reaper does not trigger when its Transformation and ally die together", r.zone === 'bf' && k.zone === 'gy' && g.players[0].life === 40 && g.players[0].hand.length === 0, { zone: r.zone, life: g.players[0].life, hand: g.players[0].hand.length });
   }
 }
+// Intervening-if conditions are rechecked on resolution in v4 (CR 603.4); v3 keeps old behaviour.
+{
+  const run = it => { let r = it.next(); for (let n = 0; !r.done && n < 40; n++) r = it.next(r.value.kind === 'choose' ? [0] : -1); };
+  // 1. Leonin Vanguard: three creatures at beginCombat, one removed in response -> no life/no pump in v4, unchanged in v3.
+  for (const v of [3, 4]) {
+    const g = mk(v); const lv = put(g, 0, 'Leonin Vanguard'); const a = put(g, 0, 'Savannah Lions'); put(g, 0, 'Savannah Lions');
+    g.emit('beginCombat', { player: 0 }); run(g.settle());
+    g.destroy(a); run(g.settle());
+    run(g.resolveTop());
+    const logged = g.logs.some(x => x.msg === 'Leonin Vanguard: condition no longer true.');
+    check(`v${v}: Leonin Vanguard ${v >= 4 ? 'fizzles' : 'still resolves'} when 3rd creature removed in response`,
+      v >= 4 ? (g.players[0].life === 40 && g.pow(lv) === 1 && g.tou(lv) === 1 && logged) : (g.players[0].life === 41 && g.pow(lv) === 2 && g.tou(lv) === 2),
+      { life: g.players[0].life, pt: [g.pow(lv), g.tou(lv)], logged });
+  }
+  // 1b. Leonin Vanguard still resolves in v4 when three creatures remain.
+  {
+    const g = mk(4); const lv = put(g, 0, 'Leonin Vanguard'); put(g, 0, 'Savannah Lions'); put(g, 0, 'Savannah Lions');
+    g.emit('beginCombat', { player: 0 }); run(g.settle()); run(g.resolveTop());
+    check('v4: Leonin Vanguard resolves when three creatures remain', g.players[0].life === 41 && g.pow(lv) === 2 && g.tou(lv) === 2, { life: g.players[0].life, pt: [g.pow(lv), g.tou(lv)] });
+  }
+  // 2. Morbid end-step trigger (Cackling Prowler): rechecked on resolution in v4, works normally when morbid holds.
+  for (const v of [3, 4]) {
+    const g = mk(v); const cp = put(g, 0, 'Cackling Prowler'); const foe = put(g, 1, 'Savannah Lions');
+    g.destroy(foe); run(g.settle());
+    g.emit('endStep', { player: 0 }); run(g.settle());
+    g.creatureDiedTurn = 0; // simulate condition no longer true before resolution
+    run(g.resolveTop());
+    const logged = g.logs.some(x => x.msg === 'Cackling Prowler: condition no longer true.');
+    check(`v${v}: Cackling Prowler morbid trigger ${v >= 4 ? 'rechecked on resolution' : 'resolves without recheck'}`,
+      v >= 4 ? (!(cp.counters['+1/+1']) && logged) : cp.counters['+1/+1'] === 1, { counters: cp.counters, logged });
+  }
+  {
+    const g = mk(4); const cp = put(g, 0, 'Cackling Prowler'); const foe = put(g, 1, 'Savannah Lions');
+    g.emit('endStep', { player: 0 });
+    const skippedWhenFalse = g.pending.length === 0;
+    g.destroy(foe); run(g.settle());
+    g.emit('endStep', { player: 0 }); run(g.settle()); run(g.resolveTop());
+    check('v4: Cackling Prowler skips without morbid and resolves normally with morbid', skippedWhenFalse && cp.counters['+1/+1'] === 1, { skippedWhenFalse, counters: cp.counters });
+  }
+  // 3. Upkeep intervening-if (Colossal Majesty): removing the 4-power creature in response prevents the draw in v4.
+  for (const v of [3, 4]) {
+    const g = mk(v); put(g, 0, 'Colossal Majesty'); const big = put(g, 0, 'Grave Titan');
+    g.emit('upkeep', { player: 0 }); run(g.settle());
+    g.destroy(big); run(g.settle());
+    run(g.resolveTop());
+    check(`v${v}: Colossal Majesty ${v >= 4 ? 'does not draw' : 'still draws'} when 4-power creature removed in response`,
+      g.players[0].hand.length === (v >= 4 ? 0 : 1), g.players[0].hand.length);
+  }
+  // 4. Non-intervening / mutating ifNow hooks stay intact in v4: Vanguard Seraph still surveils; kicked Josu Vess removed in response still makes tokens.
+  {
+    const g = mk(4); put(g, 0, 'Vanguard Seraph');
+    g.gain(0, 1); run(g.settle());
+    const stacked = g.stack.length === 1;
+    run(g.resolveTop());
+    check('v4: Vanguard Seraph mutating ifNow still triggers and resolves once', stacked && g.stack.length === 0, { stacked, left: g.stack.length });
+    const g2 = mk(4); const jv = g2.newObj('Josu Vess, Lich Knight', 0); run(g2.enterBF(jv, 0, { castInfo: { kicked: true } })); run(g2.settle());
+    g2.destroy(jv); run(g2.settle()); run(g2.resolveTop());
+    check('v4: kicked Josu Vess removed in response still creates 8 Zombie Knights', g2.creatures(0).length === 8, g2.creatures(0).length);
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

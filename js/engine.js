@@ -293,6 +293,8 @@
           if (t.on !== name) continue;
           if (inGy !== !!t.fromGy) continue;
           if (t.when && !t.when(this, s, ev)) continue;
+          const ifRes = t.ifRes || (t.intervening ? t.ifNow : null);
+          if (this.cfg.v >= 4 && ifRes && !ifRes(this, s, ev)) continue;
           this.pending.push({ trig: t, src: s, ev, controller: inGy ? s.owner : (s.zone === 'bf' ? s.controller : s.controller) });
         }
       };
@@ -1065,6 +1067,8 @@
         if (!paid) { this.say(`Ward counters ${target.src.name}.`); this.counterItem(target.item); }
         return;
       }
+      // CR 603.4 / 608.2a: recheck intervening-if conditions on resolution.
+      if (this.cfg.v >= 4 && it.ifRes && !it.ifRes(this, it.src, c.ev, c)) { this.fx('fizzle', { id: it.src ? it.src.id : null, kind: it.kind, label: it.label }); this.say(`${it.src ? it.src.name : it.label}: condition no longer true.`); return; }
       if (!this.refreshTargets(specs, c)) { this.fx('fizzle', { id: it.src ? it.src.id : null, kind: it.kind, label: it.label }); this.say(`${it.label} fizzles.`); return; }
       this.fx('resolve', { id: it.src ? it.src.id : null, kind: it.kind, label: it.label });
       if (it.run) yield* it.run(this, c);
@@ -1118,7 +1122,8 @@
           let specs = t.targets || [];
           if (typeof specs === 'function') specs = specs(this, c);
           if (!(yield* this.chooseTargets(specs, c))) continue;
-          const item = { kind: 'trigger', src: pt.src, controller: pt.controller, c, specs, run: t.run, label: t.text || `${pt.src.name} ability` };
+          const ifRes = t.ifRes || (t.intervening ? t.ifNow : null);
+          const item = { kind: 'trigger', src: pt.src, controller: pt.controller, c, specs, run: t.run, ifRes, label: t.text || `${pt.src.name} ability` };
           c.item = item; this.stack.push(item);
           this.wardChecks(c);
           this.touch();
