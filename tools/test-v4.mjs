@@ -534,5 +534,94 @@ for (const v of [3, 4]) {
       res.c0 === true && res.c1 === false && res.c2 === false && res.ai.length === 0 && res.aiOk === true, res);
   }
 }
+// Monarch inherent triggered abilities use the stack in v4 (CR 726.2); v3 keeps immediate draw/steal.
+{
+  // 1. End-step draw: v4 puts "Monarch: draw a card" on the stack before drawing and lets opponent respond; v3 draws immediately.
+  for (const v of [3, 4]) {
+    const g = mk(v); g.becomeMonarch(0); g.active = 0;
+    put(g, 1, 'Mountain'); hand(g, 1, 'Lightning Bolt');
+    const it = g.turn(); let r = it.next();
+    let seenOnStack = false, handAtOppPrio = null, oppResponded = false, handBeforeBoltResolves = null;
+    for (let guard = 0; !r.done && guard < 200; guard++) {
+      const d = r.value;
+      if (g.phase === 'end' && d.kind === 'priority' && d.player === 1 && !oppResponded) {
+        seenOnStack = g.stack.some(s => s.kind === 'trigger' && s.controller === 0 && s.label === 'Monarch: draw a card');
+        handAtOppPrio = g.players[0].hand.length;
+        const bi = d.actions.findIndex(a => a.type === 'cast' && /Lightning Bolt/.test(a.label));
+        if (bi >= 0) { oppResponded = true; r = it.next(bi); continue; }
+      }
+      if (g.phase === 'end' && d.kind === 'choose' && d.target) {
+        const idx = d.options.findIndex(o => o.label === 'P0');
+        r = it.next([idx >= 0 ? idx : 0]); continue;
+      }
+      if (g.phase === 'end' && oppResponded && handBeforeBoltResolves === null && g.players[0].life === 37) handBeforeBoltResolves = g.players[0].hand.length;
+      r = it.next(d.kind === 'priority' ? -1 : d.kind === 'choose' ? [0] : []);
+    }
+    // P0 drew 1 in draw step + 1 from monarch end step = 2 total at turn end.
+    if (v >= 4) {
+      check('v4: monarch end step stacks trigger, lets opponent respond before draw, then draws on resolution',
+        seenOnStack && oppResponded && handAtOppPrio === 1 && handBeforeBoltResolves === 1 && g.players[0].life === 37 && g.players[0].hand.length === 2,
+        { seenOnStack, oppResponded, handAtOppPrio, handBeforeBoltResolves, life: g.players[0].life, hand: g.players[0].hand.length });
+    } else {
+      check('v3: monarch end step still draws immediately without stacking a trigger',
+        !seenOnStack && handAtOppPrio === 2 && g.players[0].hand.length === 2,
+        { seenOnStack, handAtOppPrio, hand: g.players[0].hand.length });
+    }
+  }
+  // 2. End-step trigger ordering in v4: monarch draw can be ordered with another simultaneous end-step trigger.
+  {
+    const g = mk(4); g.becomeMonarch(0); g.active = 0;
+    put(g, 0, 'Thickest in the Thicket');
+    const it = g.turn(); let r = it.next();
+    let orderOpts = null, stackOrder = null;
+    for (let guard = 0; !r.done && guard < 200; guard++) {
+      const d = r.value;
+      if (g.phase === 'end' && d.kind === 'choose' && d.order) {
+        orderOpts = d.options.map(o => o.label);
+        const thickIdx = orderOpts.findIndex(l => /Thickest/.test(l));
+        r = it.next([thickIdx >= 0 ? thickIdx : 0]); continue;
+      }
+      if (g.phase === 'end' && d.kind === 'priority' && stackOrder === null && g.stack.length >= 2) {
+        stackOrder = g.stack.map(s => s.label);
+      }
+      r = it.next(d.kind === 'priority' ? -1 : d.kind === 'choose' ? [0] : []);
+    }
+    check('v4: monarch end-step trigger participates in simultaneous trigger ordering',
+      orderOpts && orderOpts.includes('Monarch: draw a card') && orderOpts.some(l => /Thickest/.test(l)) && stackOrder && stackOrder[0] === 'Monarch: draw a card',
+      { orderOpts, stackOrder });
+  }
+  // 3. Combat-damage steal: v4 stacks "Becomes the monarch" controlled by attacker's controller and steals on resolution; v3 steals immediately.
+  for (const v of [3, 4]) {
+    const g = mk(v); g.becomeMonarch(0); g.active = 1;
+    const atk = put(g, 1, 'Savannah Lions');
+    put(g, 0, 'Mountain'); hand(g, 0, 'Lightning Bolt');
+    const it = g.combatPhase(); let r = it.next();
+    let seenOnStack = false, monarchDuringPrio = null, oppResponded = false;
+    for (let guard = 0; !r.done && guard < 120; guard++) {
+      const d = r.value;
+      if (d.kind === 'attackers') { r = it.next([atk.id]); continue; }
+      if (g.phase === 'damage' && d.kind === 'priority' && d.player === 0 && !oppResponded) {
+        seenOnStack = g.stack.some(s => s.kind === 'trigger' && s.controller === 1 && s.label === 'Becomes the monarch');
+        monarchDuringPrio = g.monarch;
+        const bi = d.actions.findIndex(a => a.type === 'cast' && /Lightning Bolt/.test(a.label));
+        if (bi >= 0) { oppResponded = true; r = it.next(bi); continue; }
+      }
+      if (g.phase === 'damage' && d.kind === 'choose' && d.target) {
+        const idx = d.options.findIndex(o => o.obj === atk.id);
+        r = it.next([idx >= 0 ? idx : 0]); continue;
+      }
+      r = it.next(d.kind === 'priority' ? -1 : d.kind === 'choose' ? [0] : []);
+    }
+    if (v >= 4) {
+      check('v4: combat damage to monarch stacks trigger, lets monarch respond (even killing attacker), and steals on resolution',
+        seenOnStack && monarchDuringPrio === 0 && oppResponded && atk.zone === 'gy' && g.monarch === 1,
+        { seenOnStack, monarchDuringPrio, oppResponded, atkZone: atk.zone, monarch: g.monarch });
+    } else {
+      check('v3: combat damage to monarch still steals immediately without a stack trigger',
+        !seenOnStack && monarchDuringPrio === 1 && g.monarch === 1,
+        { seenOnStack, monarchDuringPrio, monarch: g.monarch });
+    }
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

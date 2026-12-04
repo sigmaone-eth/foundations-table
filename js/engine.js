@@ -369,7 +369,10 @@
         tgt.life -= n; tgt.lostLifeTurn = this.turnNo; tgt.dmgTakenThisTurn += n; this.players[src.controller].stats.damage += n; this.touch();
         this.say(`${src.name} deals ${n} to ${tgt.name} (${tgt.life}).`, opts.combat ? 'combat' : 'damage'); this.fx('life', { pid: tgt.id, n: -n, dmg: true });
         if (opts.combat && src.commander && src.zone === 'bf') { tgt.cmdDmg[src.id] = (tgt.cmdDmg[src.id] || 0) + n; }
-        if (opts.combat && this.monarch === tgt.id) this.becomeMonarch(src.controller);
+        if (opts.combat && this.monarch === tgt.id) {
+          if (this.cfg.v >= 4) this.pending.push({ trig: { text: 'Becomes the monarch', *run(g, c) { if (!g.players[c.controller].out) g.becomeMonarch(c.controller); } }, src: null, ev: { src, player: tgt.id }, controller: src.controller });
+          else this.becomeMonarch(src.controller);
+        }
         if (src.zone === 'bf') { (src.dmgPlayers = src.dmgPlayers || {})[tgt.id] = this.turnNo; }
         if (srcV.kw && srcV.kw.has('Lifelink')) this.gain(src.controller, n);
         this.emit('dmgPlayer', { src, player: tgt.id, n, combat: !!opts.combat });
@@ -1089,7 +1092,7 @@
     // A human with different triggers going on the stack together picks the order they resolve in.
     *orderTriggers(list) {
       const out = list.filter(x => x.ward);
-      const textOf = x => `${x.src.name}: ${x.trig.text || 'triggered ability'}`;
+      const textOf = x => x.src ? `${x.src.name}: ${x.trig.text || 'triggered ability'}` : (x.trig.text || 'triggered ability');
       for (const pid of this.apnap()) {
         let group = list.filter(x => !x.ward && x.controller === pid);
         if (this.players[pid].kind === 'human' && new Set(group.map(textOf)).size > 1) {
@@ -1123,12 +1126,12 @@
           if (typeof specs === 'function') specs = specs(this, c);
           if (!(yield* this.chooseTargets(specs, c))) continue;
           const ifRes = t.ifRes || (t.intervening ? t.ifNow : null);
-          const item = { kind: 'trigger', src: pt.src, controller: pt.controller, c, specs, run: t.run, ifRes, label: t.text || `${pt.src.name} ability` };
+          const item = { kind: 'trigger', src: pt.src, controller: pt.controller, c, specs, run: t.run, ifRes, label: t.text || `${pt.src ? pt.src.name : 'Ability'} ability` };
           c.item = item; this.stack.push(item);
           this.wardChecks(c);
           this.touch();
           this.fxStack(item);
-          this.say(`${pt.src.name} triggers.`, 'trigger');
+          this.say(`${pt.src ? pt.src.name : item.label} triggers.`, 'trigger');
         }
       }
     }
@@ -1895,7 +1898,10 @@
       yield* this.priority();
       this.setPhase('end');
       if (!(this.cfg.v >= 4 && p.out)) {
-        if (this.monarch === pid) { this.say(`${p.name} draws as the monarch.`); this.draw(pid); }
+        if (this.monarch === pid) {
+          if (this.cfg.v >= 4) this.pending.push({ trig: { text: 'Monarch: draw a card', *run(g, c) { if (!g.players[c.controller].out) { g.say(`${g.players[c.controller].name} draws as the monarch.`); g.draw(c.controller); } } }, src: null, ev: {}, controller: pid });
+          else { this.say(`${p.name} draws as the monarch.`); this.draw(pid); }
+        }
         for (const d of (this.delayedEnd || []).filter(x => x.pid === pid && x.afterTurn < this.turnNo)) {
           this.delayedEnd.splice(this.delayedEnd.indexOf(d), 1);
           this.stack.push({ kind: 'trigger', src: p.commanderId ? this.obj(p.commanderId) : null, controller: pid, label: d.label, c: { controller: pid, t: [] }, specs: [], run: d.run });
