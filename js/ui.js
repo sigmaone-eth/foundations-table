@@ -503,7 +503,7 @@
   function makeCfg(seed) {
     const ids = seatDecks(), watch = S.mode === 'watch';
     const names = watch ? ids.map((d, i) => seatName(ids, i)) : ids.length > 2 ? ['You', ...ids.slice(1).map((d, i) => seatName(ids, i + 1))] : ['You', 'Computer'];
-    return { seed, ui: true, v: 3, mode: S.mode, seats: ids.map((deck, i) => (i === 0
+    return { seed, ui: true, v: 4, mode: S.mode, seats: ids.map((deck, i) => (i === 0
       ? { deck, kind: watch ? 'ai' : 'human', physical: S.mode === 'physical', name: names[0] }
       : { deck, kind: 'ai', name: names[i] })) };
   }
@@ -543,7 +543,8 @@
     stopShow();
     if (cfg.mode !== 'watch' || cfg.lab) G.speed = 1;
     Object.assign(G, { feed: [], recorded: false, meOut: false, outSeen: false, pin: null, atkTo: new Map(), dec: null, picks: [], pending: null, notices: [], seenNotice: 0, paused: !!cfg.lab, passMode: null, actionStart: null, holdOnce: false });
-    MTG_UNDO.load(G, cfg, answers, manual);
+    // A save that no longer replays would fail on every Resume, so it is dropped with a message.
+    try { MTG_UNDO.load(G, cfg, answers, manual); } catch (e) { console.error(e); store.del('ft-save'); return engineFailed('This saved game could not be loaded, so it was removed.'); }
     G.me = 0; S.screen = 'game';
     syncLife(); Object.assign(G, { cmdSeen: G.g.players.map(p => Object.values(p.cmdDmg).filter(Boolean)[0]), cmdUntil: {}, aim: null, hoverSi: null });
     app.onclick = null;
@@ -557,7 +558,15 @@
     if (G.cfg.mode === 'watch') return;
     store.set('ft-save', { cfg: G.cfg, answers: G.answers, manual: G.manual, label: `${deckNameOf(G.cfg.seats[0].deck)} vs ${G.cfg.seats.slice(1).map(x => deckNameOf(x.deck)).join(', ')}, turn ${G.g.turnNo}` });
   }
-  const feed = a => MTG_UNDO.feed(G, a, human(G.r.value.player));
+  const feed = a => {
+    try { MTG_UNDO.feed(G, a, human(G.r.value.player)); }
+    catch (e) { console.error(e); G.r = { done: true }; G.dec = null; engineFailed('The rules engine hit an error and this game cannot continue.'); throw e; }
+  };
+  function engineFailed(msg) {
+    clearTimeout(G.timer); closeModal(); S.screen = 'error'; app.onclick = null;
+    app.innerHTML = `<div class="loadingcards" role="alert">${esc(msg)}<br><button class="btn main" id="errmenu" style="margin-top:14px">Back to the menu</button></div>`;
+    $('#errmenu').onclick = menu;
+  }
   const human = p => G.g.players[p].kind === 'human';
   function pump() {
     if (G.presenting) return;
@@ -1681,7 +1690,23 @@
     if (!cardOpts) {
       const m = modal(`<h2>${esc(d.prompt)}</h2><div class="opts">${preview ? `<img src="${imgOf(preview)}" alt="" style="width:170px;border-radius:9px;justify-self:center">` : ''}${d.options.map((o, i) => `<button data-i="${i}">${esc(o.label)}</button>`).join('')}</div><div class="row-btns">${canCancel() ? '<button class="btn" id="cn">Cancel</button>' : ''}</div>`);
       m.dataset.choice = 1;
-      m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { closeModal(); answer([+b.dataset.i]); } };
+      // One pick answers at once. Choose-two spells (Austere Command, escalate) toggle, then confirm.
+      if (d.max > 1) {
+        G.picks = [];
+        $('.row-btns', m).insertAdjacentHTML('beforeend', '<button class="btn main" id="ok">Confirm</button>');
+        const sync = () => {
+          m.querySelectorAll('[data-i]').forEach(b => { const on = G.picks.includes(+b.dataset.i); b.classList.toggle('picked', on); b.setAttribute('aria-pressed', on); });
+          $('#ok', m).disabled = G.picks.length < d.min || !!(d.check && !d.check(G.picks));
+          $('#ok', m).textContent = G.picks.length ? `Confirm (${G.picks.length})` : (d.min === 0 ? 'None' : 'Confirm');
+        };
+        m.onclick = e => {
+          const b = e.target.closest('[data-i]'); if (!b) return; const i = +b.dataset.i, at = G.picks.indexOf(i);
+          if (at >= 0) G.picks.splice(at, 1); else if (G.picks.length < d.max) G.picks.push(i);
+          sync();
+        };
+        $('#ok', m).onclick = submitPicks;
+        sync();
+      } else m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { closeModal(); answer([+b.dataset.i]); } };
       if ($('#cn', m)) $('#cn', m).onclick = cancelToPriority;
       return;
     }
@@ -1694,7 +1719,7 @@
     const drawGrid = q => {
       $('#gridc', m).innerHTML = list.map((o, i) => [o, i]).filter(([o]) => !q || o.label.toLowerCase().includes(q)).map(([o, i]) => { const c = g.obj(o.obj); return `<div class="card ${G.picks.includes(i) ? 'picked' : 'pickable'}" data-i="${i}" role="button" tabindex="0"><img src="${imgOf(c)}" alt="${esc(c.name)}" loading="lazy" draggable="false">${c.zone === 'bf' ? `<div class="chips">${chipsFor(c)}</div>` : ''}</div>`; }).join('');
       $('#cnt', m).textContent = d.max > 1 ? `${G.picks.length} selected, ${d.min === d.max ? 'need ' + d.max : 'up to ' + d.max}` : '';
-      $('#ok', m).disabled = G.picks.length < d.min;
+      $('#ok', m).disabled = G.picks.length < d.min || !!(d.check && !d.check(G.picks));
       $('#ok', m).textContent = G.picks.length ? 'Confirm' : (d.min === 0 ? 'None' : 'Confirm');
     };
     drawGrid('');
@@ -1712,7 +1737,12 @@
   }
   function openMulligan(d) {
     const g = G.g;
-    const m = modal(`<h2>${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">Mulligan</button><button class="btn main" id="keep">Keep</button></div>`);
+    const v4 = g.cfg.v >= 4, bottom = Math.max(0, d.mulls - 1);
+    const head = v4
+      ? (d.mulls ? `Mulligan ${d.mulls}${bottom ? `: you will bottom ${bottom} card${bottom > 1 ? 's' : ''} after keeping` : ' (free)'}` : 'Your opening hand')
+      : `${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}`;
+    const mullBtn = v4 && bottom + 1 >= d.hand.length ? 'Mulligan to 0' : 'Mulligan';
+    const m = modal(`<h2>${head}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">${mullBtn}</button><button class="btn main" id="keep">Keep</button></div>`);
     $('#keep', m).onclick = () => { closeModal(); answer(true); };
     $('#mull', m).onclick = () => { closeModal(); answer(false); };
   }
@@ -1773,7 +1803,7 @@
     };
     bind();
   }
-  function onDecisionRefresh() { if (G.dec && G.dec.kind === 'priority') { G.dec.actions = G.g.legalActions(G.dec.player); render(); } }
+  function onDecisionRefresh() { if (G.dec && G.dec.kind === 'priority') { MTG_UNDO.refresh(G.g, G.dec); render(); } }
 
   addEventListener('resize', () => { if (S.screen === 'game') render(); });
   // Ctrl and Ctrl+Shift count only when pressed alone, so Ctrl+C and friends still work.

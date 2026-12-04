@@ -82,7 +82,7 @@
     'Deny Entry': { spell: { ai: 'counter', targets: [{ spell: true, text: 'Counter target creature spell.', f: (g, o) => crC(o), ai: 'bad' }], *run(g, c) { const it = c.t[0] && g.stackItemOf(c.t[0]); if (it) g.counterItem(it); g.draw(c.controller); yield* g.discard(c.controller, 1); } } },
     "Bender's Waterskin": { mana: [{ make: '*' }], triggers: [{ on: 'upkeep', when: (g, s, e) => e.player !== s.controller, ifNow: (g, s) => { if (s.tapped) g.untap(s); return false; }, *run() { } }] },
     'Cat-Gator': { triggers: [etb(function* (g, c) { g.dmg(c.src, c.t[0], g.controlsSubLand(c.controller, 'Swamp')); }, { targets: [T.any] })] },
-    'Lion Vulture': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); g.draw(c.controller); }, { ifNow: (g, s) => g.players[g.opp(s.controller)].lostLifeTurn === g.turnNo })] },
+    'Lion Vulture': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); g.draw(c.controller); }, { ifNow: (g, s) => g.players[g.opp(s.controller)].lostLifeTurn === g.turnNo, intervening: true })] },
     'Fire Nation Sentinels': { triggers: [{ on: 'dies', when: (g, s, e) => e.lki.controller !== s.controller && !e.lki.token, *run(g, c) { for (const o of g.creatures(c.controller)) g.addCounter(o, '+1/+1'); } }] },
     'Zuko, Avatar Hunter': { triggers: [onCast((g, card) => card.def.colors.includes('R'), function* (g, c) { g.token(c.controller, 'Soldier'); })] },
     'Iroh, Firebending Instructor': { triggers: [attacks(function* (g, c) { g.addTemp(g.creatures(c.controller).filter(o => g.attacking(o)), { pt: [1, 1] }); })] },
@@ -101,10 +101,45 @@
     'Buzzard-Wasp Colony': { triggers: [etb(function* (g, c) { if (yield* sacFor(g, c.controller, artOrCr, 'Sacrifice an artifact or creature to draw a card?', c.src)) g.draw(c.controller); }), { on: 'dies', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && e.lki.hasCounters, *run(g, c) { for (const [k, n] of Object.entries(c.ev.lki.counters)) if (n > 0) g.addCounter(c.src, k, n); } }] },
     'Cat-Owl': { triggers: [attacks(function* (g, c) { g.untap(c.t[0]); }, { targets: [{ text: 'Untap target artifact or creature.', f: artOrCr, ai: 'good' }] })] },
     'Corrupt Court Official': { triggers: [etb(function* (g, c) { if (c.t[0]) yield* g.discard(c.t[0].id, 1); }, { targets: [T.opponent] })] },
-    'Dai Li Indoctrination': { spell: { modes: [{ text: 'Opponent reveals their hand; choose a nonland permanent card to discard', targets: [T.opponent], *run(g, c) { const p = c.t[0]; if (!p) return; const list = p.hand.filter(x => !x.def.types.includes('Land') && !x.def.types.includes('Instant') && !x.def.types.includes('Sorcery')); const pick = yield* g.pickCards(c.controller, list, `Discard which of ${p.name}'s cards?`, 1, 1, { ai: 'best' }); if (pick[0]) { g.say(`${p.name} discards ${pick[0].name}.`, 'discard'); g.move(pick[0], 'gy'); g.emit('discarded', { player: p.id, cards: pick }); } } }, { text: 'Earthbend 2', *run(g, c) { yield* g.earthbend(c.controller, 2); } }] } },
+    'Dai Li Indoctrination': { spell: { modes: [{ text: 'Opponent reveals their hand; choose a nonland permanent card to discard', targets: [T.opponent], *run(g, c) {
+      const p = c.t[0];
+      if (!p) return;
+      const reportHand = p.physical && g.cfg.v >= 4;
+      let list = p.hand.filter(x => !x.def.types.includes('Land') && !x.def.types.includes('Instant') && !x.def.types.includes('Sorcery'));
+      if (reportHand) {
+        if (!p.physHand) return;
+        list = yield* g.pickCards(p.id, list, 'Reveal your physical hand. Select every nonland permanent card you actually have in hand.', 0, p.physHand);
+      }
+      const pick = yield* g.pickCards(c.controller, list, `Discard which of ${p.name}'s cards?`, 1, 1, { ai: 'best' });
+      if (pick[0]) {
+        const card = pick[0];
+        g.say(`${p.name} discards ${card.name}.`, 'discard');
+        if (reportHand) g.tell(p.id, `Discard ${card.name} from your physical hand.`);
+        g.move(card, 'gy');
+        g.emit('discarded', { player: p.id, cards: pick });
+      }
+    } }, { text: 'Earthbend 2', *run(g, c) { yield* g.earthbend(c.controller, 2); } }] } },
     'Deserter\'s Disciple': { abilities: [{ tap: true, text: 'A small creature can\'t be blocked', targets: [{ text: 'Choose another creature you control with power 2 or less.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src && g.pow(o) <= 2, ai: 'good' }], *run(g, c) { g.grant(c.t[0], ['Unblockable']); }, ai: () => 0 }] },
     'Earth Kingdom Soldier': { triggers: [etb(function* (g, c) { for (const o of c.t[0] || []) g.addCounter(o, '+1/+1'); }, { targets: [{ ...T.mine, text: 'Up to two creatures get a +1/+1 counter.', n: 2, min: 0, ai: 'goodMany' }] })] },
-    'Earth Rumble': { spell: { targets: [opt(T.mine), T.foe], ai: (g, pid) => (g.creatures(pid).length ? haveFoes(g, pid) : -1), *run(g, c) { yield* g.earthbend(c.controller, 2); if (c.t[0] && c.t[1]) g.fight(c.t[0], c.t[1]); } } },
+    'Earth Rumble': (() => {
+      const v3 = g => g.cfg.v < 4;
+      const fight = [{ ...opt(T.mine), ai: 'fightMine' }, { ...T.foe, ai: 'fightFoe' }];
+      return { spell: {
+        targets: [{ ...opt(T.mine), when: v3 }, { ...T.foe, when: v3 }],
+        ai: (g, pid) => {
+          if (v3(g)) return g.creatures(pid).length ? haveFoes(g, pid) : -1;
+          if (!g.mine(pid, o => g.isT(o, 'Land')).length) return -1;
+          const foes = g.oppCreatures(pid).filter(o => g.canTarget(o, pid));
+          const maxP = Math.max(2, ...g.creatures(pid).map(o => g.pow(o)));
+          return foes.some(o => !g.has(o, 'Indestructible') && g.tou(o) - o.damage <= maxP) ? 6 : 4;
+        },
+        *run(g, c) {
+          if (v3(g)) { yield* g.earthbend(c.controller, 2); if (c.t[0] && c.t[1]) g.fight(c.t[0], c.t[1]); return; }
+          // CR 603.12: "When you do" is a reflexive trigger, so fight targets are chosen after earthbending.
+          if (yield* g.earthbend(c.controller, 2)) g.reflexive(c, { targets: fight, *run(gg, cc) { if (cc.t[0] && cc.t[1]) gg.fight(cc.t[0], cc.t[1]); } });
+        },
+      } };
+    })(),
     'Earth Village Ruffians': { triggers: [dies(function* (g, c) { yield* g.earthbend(c.controller, 2); })] },
     'Earthbending Lesson': { spell: { ai: always, *run(g, c) { yield* g.earthbend(c.controller, 4); } } },
     'Eel-Hounds': { triggers: [attacks(function* (g, c) { if (c.t[0]) g.pump(c.t[0], 2, 2, ['Trample']); }, { targets: [opt({ ...T.mine, text: 'Another creature gets +2/+2 and trample.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src })] })] },
@@ -112,7 +147,7 @@
     'Explore': { spell: { ai: always, *run(g, c) { g.players[c.controller].extraDrops = g.turnNo; g.draw(c.controller); g.touch(); } } },
     'Explosive Shot': { spell: { targets: [T.creature], *run(g, c) { g.dmg(c.src, c.t[0], 4); } } },
     'Feed the Swarm': { spell: { targets: [{ text: 'Destroy target creature or enchantment an opponent controls.', f: (g, o, c) => o.controller !== c.controller && (isC(g, o) || g.isT(o, 'Enchantment')), ai: 'bad' }], *run(g, c) { const o = c.t[0]; if (!o) return; const n = g.v(o).cmc; if (g.destroy(o)) g.lose(c.controller, n); } } },
-    'Fire Nation Engineer': { triggers: [endStep(function* (g, c) { if (c.t[0]) g.addCounter(c.t[0], '+1/+1'); }, { ifNow: (g, s) => g.players[s.controller].attackedWith > 0, targets: [opt({ text: 'Put a +1/+1 counter on another creature or Vehicle.', f: (g, o, c) => o.controller === c.controller && o !== c.src && (isC(g, o) || g.hasSub(o, 'Vehicle')), ai: 'good' })] })] },
+    'Fire Nation Engineer': { triggers: [endStep(function* (g, c) { if (c.t[0]) g.addCounter(c.t[0], '+1/+1'); }, { ifNow: (g, s) => g.players[s.controller].attackedWith > 0, intervening: true, targets: [opt({ text: 'Put a +1/+1 counter on another creature or Vehicle.', f: (g, o, c) => o.controller === c.controller && o !== c.src && (isC(g, o) || g.hasSub(o, 'Vehicle')), ai: 'good' })] })] },
     'Fire Sages': { triggers: [fb(1)], abilities: [{ mana: '{1}{R}{R}', text: 'Put a +1/+1 counter on this', *run(g, c) { g.addCounter(c.src, '+1/+1'); }, ai: late }] },
     'Flexible Waterbender': { abilities: [{ mana: '{3}', waterbend: true, text: 'Base 5/2 until end of turn', *run(g, c) { g.addTemp(c.src, { base: [5, 2] }); }, ai: () => 0 }] },
     'Flopsie, Bumi\'s Buddy': { triggers: [etb(function* (g, c) { for (const o of g.creatures(c.controller)) g.addCounter(o, '+1/+1'); })] },
@@ -128,7 +163,7 @@
     'Iguana Parrot': { triggers: [prowess] },
     "It'll Quench Ya!": { spell: { ai: counterIf, targets: [{ spell: true, text: 'Counter target spell unless its controller pays {2}.', ai: 'bad' }], *run(g, c) { const it = c.t[0] && g.stackItemOf(c.t[0]); if (!it) return; const pay = { ...root.MTG.parseCost(''), g: 2 }; if (g.canPay(it.controller, pay) && (yield* g.may(it.controller, `Pay {2} or ${it.src.name} is countered?`, { ai: 'yes' }))) { g.pay(it.controller, pay); return; } g.counterItem(it); } } },
     "Jeong Jeong's Deserters": { triggers: [etb(function* (g, c) { g.addCounter(c.t[0], '+1/+1'); }, { targets: [T.pumpAny] })] },
-    'Katara, Bending Prodigy': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => s.tapped })], abilities: [{ mana: '{6}', waterbend: true, text: 'Draw a card', *run(g, c) { g.draw(c.controller); }, ai: late }] },
+    'Katara, Bending Prodigy': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => s.tapped, intervening: true })], abilities: [{ mana: '{6}', waterbend: true, text: 'Draw a card', *run(g, c) { g.draw(c.controller); }, ai: late }] },
     'Lightning Strike': { spell: { targets: [T.any], *run(g, c) { g.dmg(c.src, c.t[0], 3); } } },
     'Long Feng, Grand Secretariat': { triggers: [{ on: 'toGy', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && (e.lki.types.has('Creature') || e.lki.types.has('Land')), targets: [T.mine], *run(g, c) { g.addCounter(c.t[0], '+1/+1'); } }] },
     'Lost in the Spirit World': { spell: { targets: [opt(T.foe)], *run(g, c) { g.bounce(c.t[0]); g.token(c.controller, 'Spirit C'); } } },
@@ -160,7 +195,13 @@
     'Sokka, Lateral Strategist': { triggers: [attacks(function* (g, c) { g.draw(c.controller); }, { ifNow: g => !!g.combat && g.combat.attackers.length >= 2 })] },
     'Suki, Kyoshi Warrior': { cda: (g, o) => [g.creatures(o.controller).length, 4], triggers: [attacks(function* (g, c) { g.token(c.controller, 'Ally', 1, { tapped: true, attacking: true }); })] },
     'Toph, the Blind Bandit': { cda: (g, o) => [g.mine(o.controller, x => g.isT(x, 'Land')).reduce((n, x) => n + (x.counters['+1/+1'] || 0), 0), 3], triggers: [etb(function* (g, c) { yield* g.earthbend(c.controller, 2); })] },
-    'Turtle-Duck': { abilities: [{ mana: '{3}', text: 'Base power 4 and trample', *run(g, c) { g.addTemp(c.src, { base: [4, g.tou(c.src)], kw: ['Trample'] }); }, ai: pumpLate }] },
+    'Turtle-Duck': { abilities: [{ mana: '{3}', text: 'Base power 4 and trample', *run(g, c) {
+      if (c.src.zone !== 'bf') return;
+      // Read toughness during the base-setting pass, before counters and pumps are applied.
+      const base = [4, 0];
+      Object.defineProperty(base, 1, { get: () => g.tou(c.src) });
+      g.addTemp(c.src, { base, kw: ['Trample'] });
+    }, ai: pumpLate }] },
     'Waterbending Lesson': { spell: { ai: 'draw', *run(g, c) { g.draw(c.controller, 3); const two = { ...root.MTG.parseCost(''), g: 2 }, ctx = { waterbend: true }; if (g.canPay(c.controller, two, ctx) && (yield* g.may(c.controller, 'Waterbend {2} to keep all three cards?', { ai: 'yes' }))) { g.pay(c.controller, two, ctx); return; } yield* g.discard(c.controller, 1); } } },
     'Watery Grasp': { spell: { targets: [T.foe] }, keepTapped: (g, s, o) => g.attached(s) === o, abilities: [{ mana: '{5}', waterbend: true, text: "Shuffle enchanted creature into its owner's library", *run(g, c) { const t = g.attached(c.src); if (t) { const owner = t.owner; g.move(t, 'lib'); g.shuffleLib(owner); } }, ai: late }] },
     'Yuyan Archers': { triggers: [etb(askDiscardDraw)] },

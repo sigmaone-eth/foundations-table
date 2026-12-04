@@ -32,6 +32,10 @@
   const boardValue = (g, pid) => g.creatures(pid).reduce((a, o) => a + evalCreature(g, o), 0);
   const power = (g, pid) => g.creatures(pid).reduce((a, o) => a + Math.max(0, g.pow(o)), 0);
 
+  function fightGain(g, a, b) {
+    const kills = (x, y) => !g.has(y, 'Indestructible') && (g.pow(x) >= g.tou(y) - y.damage || (g.has(x, 'Deathtouch') && g.pow(x) > 0));
+    return (kills(a, b) ? evalCreature(g, b) : -50) - (kills(b, a) ? evalCreature(g, a) * (a.earthbent ? 0.5 : 1) : 0);
+  }
   function bestTargetFor(g, opts, ai, c) {
     const me = c ? c.controller : 0, threat = threatened(g, me);
     const top = g.multi ? Math.max(1, ...g.opps(me).map(q => threatOf(g, q))) : 1;
@@ -53,6 +57,12 @@
       }
       const val = evalPerm(g, o);
       const isMine = o.controller === me;
+      if (ai === 'fightMine') {
+        const foes = g.oppCreatures(me).filter(f => g.canTarget(f, me));
+        const best = foes.length ? Math.max(...foes.map(f => fightGain(g, o, f))) : -50;
+        return [best > 0 ? best : -50, i];
+      }
+      if (ai === 'fightFoe' && c && c.t && c.t[0]) return [fightGain(g, c.t[0], o), i];
       if (ai === 'good' || ai === 'goodMany') return [isMine ? val + (threat.includes(o) ? 100 : 0) : -50, i];
       return [isMine ? -val - 50 : val * lean(o), i];
     });
@@ -73,7 +83,14 @@
     const text = (top.src && top.src.def.text) || '';
     const stopsDestroy = /destroy|damage/i.test(text) && !/exile|return|sacrifice|gets? -/i.test(text);
     const targeted = top.c && top.c._picked && top.c._picked.length > 0;
-    return card.def.spell.ai === 'protect' && targeted ? true : stopsDestroy;
+    if (card.def.spell.ai !== 'protect') return stopsDestroy;
+    // A protect spell only helps if what it gives answers the threat: hexproof beats any targeted spell,
+    // indestructible or a return-when-it-dies beats destroy and damage, a pump only beats damage.
+    const mine = card.def.text || '';
+    if (/hexproof|shroud|protection from/i.test(mine)) return targeted || stopsDestroy;
+    if (/indestructible|dies|graveyard/i.test(mine)) return stopsDestroy;
+    if (/[+]\d+\/[+]\d+/.test(mine)) return stopsDestroy && /damage/i.test(text) && !/destroy/i.test(text);
+    return stopsDestroy;
   }
   function shieldScore(g, pid, card) {
     const top = g.stack[g.stack.length - 1], at = threatened(g, pid)[0];
@@ -364,9 +381,13 @@
     // Not dying comes first: throw the cheapest bodies in front of whatever is left.
     const damageNow = () => order.reduce((n, a) => n + duel(g, a, blockedBy.get(a) || []).through, 0);
     const lethalNow = () => damageNow() >= life || order.some(a => a.commander && duel(g, a, blockedBy.get(a) || []).through >= effectiveLife(g, pid, a));
+    const canChump = x => {
+      if (blockedBy.has(x)) return false;
+      if (g.cfg.v >= 4 && g.has(x, 'Menace') && g.noGangBlocks(x)) return false;
+      return avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1);
+    };
     for (let guard = 0; guard < 40 && lethalNow(); guard++) {
-      const a = order.filter(x => !blockedBy.has(x) && !g.has(x, 'Trample')).find(x => avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1))
-        || order.filter(x => !blockedBy.has(x)).find(x => avail.filter(b => !used.has(b) && g.canBlock(b, x)).length >= (g.has(x, 'Menace') ? 2 : 1));
+      const a = order.filter(x => !g.has(x, 'Trample')).find(canChump) || order.find(canChump);
       if (!a) break;
       const free = avail.filter(b => !used.has(b) && g.canBlock(b, a)).sort((x, y) => evalCreature(g, x) - evalCreature(g, y)).slice(0, g.has(a, 'Menace') ? 2 : 1);
       free.forEach(b => { used.add(b); pairs.push([b.id, a.id]); }); blockedBy.set(a, free);
@@ -382,7 +403,7 @@
     for (const a of threats) {
       if (g.has(a, 'Menace')) { const two = free.filter(b => g.canBlock({ ...b, tapped: false }, a) || g.canBlock(b, a)); if (two.length >= 2) { free.splice(free.indexOf(two[0]), 1); free.splice(free.indexOf(two[1]), 1); continue; } total += g.pow(a); continue; }
       const i = free.findIndex(b => blockerCould(g, b, a));
-      if (i >= 0) { free.splice(i, 1); if (g.has(a, 'Trample')) total += Math.max(0, g.pow(a) - g.tou(free[i] || a)); continue; }
+      if (i >= 0) { const [blk] = free.splice(i, 1); if (g.has(a, 'Trample')) total += Math.max(0, g.pow(a) - g.tou(blk)); continue; }
       total += g.pow(a);
     }
     return total;
@@ -529,10 +550,70 @@
     return boardValue(g, pid) + power(g, pid) * 0.5 + g.handSize(pid) * 0.6 + Math.max(0, p.life - 20) * 0.1;
   }
 
+  function chooseBlocksV4(g, dec, atks, avail) {
+    const pid = dec.player, tax = dec.blockTax || 0;
+    const lures = atks.filter(a => g.adef(a).lure);
+    const ok = pairs => !dec.check || dec.check(pairs);
+    const canAfford = n => !tax || !n || g.canPay(pid, { ...parseCost(''), g: n * tax });
+    const trimTax = blockedBy => {
+      const out = [];
+      for (const [a, bs] of blockedBy) if (canAfford(out.length + bs.length)) for (const b of bs) out.push([b.id, a.id]);
+      return out;
+    };
+    const scorePlan = pairs => {
+      const by = new Map(); for (const [b, a] of pairs) { const ao = g.obj(a); (by.get(ao) || (by.set(ao, []), by.get(ao))).push(g.obj(b)); }
+      const life = g.players[pid].life, lw = lifeWeight(life);
+      let s = 0, dmg = 0, cmdLethal = false;
+      for (const a of atks) {
+        const bs = by.get(a) || [], r = duel(g, a, bs);
+        dmg += r.through;
+        if (a.commander && r.through >= effectiveLife(g, pid, a)) cmdLethal = true;
+        s += (r.aDies ? evalCreature(g, a) : 0) - r.dead.reduce((n, o) => n + evalCreature(g, o), 0) - r.through * lw;
+      }
+      if (dmg >= life || cmdLethal) s -= 10000;
+      return s - pairs.length * tax * 0.4;
+    };
+    if (!lures.length) {
+      const { pairs, blockedBy } = planBlocks(g, pid, atks, avail, false);
+      const out = tax ? trimTax(blockedBy) : pairs;
+      return ok(out) ? out : [];
+    }
+    if (!tax) {
+      // Maximize lure requirements first (cheapest bodies first for single-blocker lures), then plan remaining blocks.
+      const cheap = avail.slice().sort((x, y) => evalCreature(g, x) - evalCreature(g, y));
+      const lurePairs = g.bestLureBlocks(cheap, lures);
+      const usedLure = new Set(lurePairs.map(([b]) => b)), lureSet = new Set(lures);
+      const restAvail = avail.filter(b => !usedLure.has(b.id)), restAtks = atks.filter(a => !lureSet.has(a));
+      const out = restAvail.length && restAtks.length ? [...lurePairs, ...planBlocks(g, pid, restAtks, restAvail, false).pairs] : lurePairs;
+      return ok(out) ? out : lurePairs;
+    }
+    const { blockedBy } = planBlocks(g, pid, atks, avail, false);
+    const base = trimTax(blockedBy);
+    if (ok(base)) return base;
+    const cands = [[]], lureIds = new Set(lures.map(a => a.id));
+    const onlyLure = base.filter(([, a]) => lureIds.has(a));
+    if (onlyLure.length && ok(onlyLure)) cands.push(onlyLure);
+    const reass = g.bestLureBlocks(base.map(([b]) => g.obj(b)), lures);
+    if (reass.length) {
+      const usedR = new Set(reass.map(([b]) => b)), kept = [];
+      for (const [a, bs] of blockedBy) {
+        if (lureIds.has(a.id) || bs.some(b => usedR.has(b.id))) continue;
+        if (canAfford(reass.length + kept.length + bs.length)) for (const b of bs) kept.push([b.id, a.id]);
+      }
+      const combo = [...reass, ...kept];
+      if (ok(combo)) cands.push(combo);
+      else if (ok(reass)) cands.push(reass);
+    }
+    let best = cands[0], bestS = scorePlan(best);
+    for (let i = 1; i < cands.length; i++) { const s = scorePlan(cands[i]); if (s > bestS) { bestS = s; best = cands[i]; } }
+    return best;
+  }
+
   function chooseBlocks(g, dec) {
     const pid = dec.player;
     const atks = dec.attackers.map(id => g.obj(id));
     const avail = dec.blockers.map(id => g.obj(id));
+    if (g.cfg.v >= 4) return chooseBlocksV4(g, dec, atks, avail);
     const { pairs } = planBlocks(g, pid, atks, avail, false);
     if (dec.blockTax) { const afford = g.availableMana(pid); return pairs.slice(0, afford); }
     return pairs;
@@ -570,6 +651,12 @@
     const objOf = op => (op.obj ? g.obj(op.obj) : null);
     if (dec.target) {
       const ranked = bestTargetFor(g, options, ai, dec.ctx);
+      // Damage split by power (Monstrous Onslaught) fits a budget; anything else (Water Whip) takes the best enemy targets.
+      if (ai === 'badMany' && !/damage/i.test((dec.spec && dec.spec.text) || '')) {
+        const me = dec.ctx.controller, out = [];
+        for (const [score, i] of ranked) { const o = objOf(options[i]); if (!o || o.controller === me || score < 0) continue; out.push(i); if (out.length === max) break; }
+        return out.length >= min ? out : take(min);
+      }
       if (ai === 'badMany') {
         const me = dec.ctx.controller; let left = g.maxPower(me); const out = [];
         for (const [score, i] of ranked) { const o = objOf(options[i]); if (!o || o.controller === me || score < 0) continue; const need = g.tou(o) - o.damage; if (need <= left) { out.push(i); left -= need; } if (out.length === max) break; }

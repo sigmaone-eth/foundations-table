@@ -48,7 +48,7 @@ function problems(g, d) {
 }
 
 function play(seats, seed, answer) {
-  const g = new Game({ seed, v: 3, seats, maxTurns: 70 });
+  const g = new Game({ seed, v: 4, seats, maxTurns: 70 });
   const it = g.main(); let r = it.next(), guard = 0;
   while (!r.done) {
     const bad = problems(g, r.value);

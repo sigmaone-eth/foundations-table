@@ -13,7 +13,9 @@ window.__drive = async function (maxSteps = 3000, stopAtTurn = 999) {
     const mbg = q('#mbg');
     if (d.kind === 'mulligan') { q('#keep').click(); continue; }
     if (mbg) {
-      const opt = mbg.querySelector('.opts [data-i]'); if (opt) { opt.click(); continue; }
+      const opts = [...mbg.querySelectorAll('.opts [data-i]')];
+      if (opts.length && mbg.querySelector('#ok')) { for (let i = 0; i < Math.max(1, d.min) && i < opts.length; i++) if (!opts[i].classList.contains('picked')) opts[i].click(); const ok = mbg.querySelector('#ok'); if (ok && !ok.disabled) ok.click(); continue; }
+      if (opts.length) { opts[0].click(); continue; }
       const range = mbg.querySelector('#numv'); if (range) { mbg.querySelector('#ok').click(); continue; }
       const cards = [...mbg.querySelectorAll('.grid [data-i]')];
       const need = Math.max(d.min, Math.min(1, d.max));

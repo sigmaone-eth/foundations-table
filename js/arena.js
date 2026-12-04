@@ -31,6 +31,8 @@
   const landfall = (run, x = {}) => ({ on: 'etb', when: (g, s, e) => e.controller === s.controller && e.viaLand, run, ...x });
   const noncreature = (g, card) => !crC(card);
   const instantSorcery = (g, card) => isSpellCard(card);
+  const eatenAliveMana = MTG.parseCost('{3}{B}{B}');
+  const canPayEatenAlive = (g, card, pid) => g.canPay(pid, g.spellCost(pid, card, { alt: eatenAliveMana }), g.payCtx(card));
   const prowess = onCast(noncreature, function* (g, c) { g.pump(c.src, 1, 1); }, { text: 'Prowess' });
   // Conditions
   const raid = (g, s) => g.players[s.controller].attackedWith > 0;
@@ -102,9 +104,23 @@
     'Malakir Cullblade': { triggers: [{ on: 'dies', when: (g, s, e) => e.lki.controller !== s.controller, *run(g, c) { g.addCounter(c.src, '+1/+1'); } }] },
     'Vampire Opportunist': { abilities: [{ mana: '{6}{B}', text: 'Each opponent loses 2, you gain 2', *run(g, c) { for (const q of g.opps(c.controller)) g.lose(q, 2); g.gain(c.controller, 2); }, ai: late }] },
     'Mardu Outrider': { spell: { addCost: { discard: 1 } } },
-    'Savage Gorger': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => g.opps(s.controller).some(q => g.players[q].lostLifeTurn === g.turnNo) })] },
+    'Savage Gorger': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => g.opps(s.controller).some(q => g.players[q].lostLifeTurn === g.turnNo), intervening: true })] },
     'Skeleton Archer': { triggers: [etb(function* (g, c) { dmgTo(g, c.src, c.t[0], 1); }, { targets: [T.any] })] },
-    'Sengir Vampire': { triggers: [{ on: 'dmgObj', when: (g, s, e) => e.src === s, *run(g, c) { c.ev.obj.sengir = { id: c.src.id, turn: g.turnNo }; } }, { on: 'dies', when: (g, s, e) => e.obj.sengir && e.obj.sengir.id === s.id && e.obj.sengir.turn === g.turnNo && e.obj !== s, *run(g, c) { if (c.src.zone === 'bf') g.addCounter(c.src, '+1/+1'); } }] },
+    'Sengir Vampire': { triggers: [{ on: 'dmgObj', when(g, s, e) {
+      if (e.src === s) {
+        (e.obj.sengirHits ||= new Map()).set(s.id, { turn: g.turnNo, victimZcc: e.obj.zcc, sourceZcc: s.zcc });
+      }
+      return false; // Tracking damage is part of the dies condition, not a separate trigger.
+    } }, { on: 'dies', when(g, s, e) {
+      const hit = e.obj.sengirHits?.get(s.id);
+      const sourceZcc = s.zone === 'bf' ? s.zcc : s.zcc - 1;
+      return hit?.turn === g.turnNo && hit.victimZcc === e.obj.zcc - 1 && hit.sourceZcc === sourceZcc;
+    }, ifNow(g, s, e, c) {
+      c.sourceZcc = e.obj.sengirHits.get(s.id).sourceZcc;
+      return true;
+    }, *run(g, c) {
+      if (c.src.zone === 'bf' && c.src.zcc === c.sourceZcc) g.addCounter(c.src, '+1/+1');
+    } }] },
     'Soulhunter Rakshasa': { kw: ['CantBlock'], triggers: [etb(function* (g, c) { const p = c.t[0]; if (p) g.dmg(c.src, p, g.controlsSubLand(c.controller, 'Swamp')); }, { ifNow: (g, s) => s.castInfo && s.castInfo.from === 'hand', targets: [T.opponent] })] },
     'Nightmare': { cda: (g, o) => { const n = g.controlsSubLand(o.controller, 'Swamp'); return [n, n]; } },
     'Demon of Loathing': { triggers: [hitsPlayer(function* (g, c) { yield* g.sacChoose(c.ev.player, o => isC(g, o), 1, 'Sacrifice a creature (Demon of Loathing).'); })] },
@@ -126,7 +142,7 @@
     'Goblin Trashmaster': { statics: [{ f: mineOther(goblin), pt: [1, 1] }], abilities: [{ sacFilter: (g, x) => goblin(g, x) && isC(g, x), text: 'Sacrifice a Goblin: destroy an artifact', targets: [T.artifact], *run(g, c) { g.destroy(c.t[0]); }, ai: (g, s, pid) => (g.perms(o => o.controller !== pid && g.isT(o, 'Artifact')).length ? 3 : 0) }] },
     'Ogre Battledriver': { triggers: [othersEnter(null, function* (g, c) { g.pump(c.ev.obj, 2, 0, ['Haste']); })] },
     'Immortal Phoenix': { triggers: [dies(function* (g, c) { if (c.src.zone === 'gy') g.move(c.src, 'hand'); })] },
-    'Siege Dragon': { triggers: [etb(function* (g, c) { g.destroyAll(o => o.controller !== c.controller && g.hasSub(o, 'Wall')); }), attacks(function* (g, c) { const d = (g.attackEntry(c.src) || {}).defender ?? g.opp(c.controller); g.batch(() => { for (const o of g.creatures(d)) if (!g.has(o, 'Flying')) g.dmg(c.src, o, 2); }); }, { ifNow: (g, s, e) => !g.mine(e.defender ?? g.opp(s.controller), o => g.hasSub(o, 'Wall')).length })] },
+    'Siege Dragon': { triggers: [etb(function* (g, c) { g.destroyAll(o => o.controller !== c.controller && g.hasSub(o, 'Wall')); }), attacks(function* (g, c) { const d = (g.attackEntry(c.src) || {}).defender ?? g.opp(c.controller); g.batch(() => { for (const o of g.creatures(d)) if (!g.has(o, 'Flying')) g.dmg(c.src, o, 2); }); }, { ifNow: (g, s, e) => !g.mine(e.defender ?? g.opp(s.controller), o => g.hasSub(o, 'Wall')).length, intervening: true })] },
     'Raid Bombardment': { triggers: [{ on: 'attack', when: (g, s, e) => e.player === s.controller && g.pow(e.obj) <= 2, *run(g, c) { const d = c.ev.defender ?? g.opp(c.controller); if (!g.players[d].out) g.dmg(c.src, g.players[d], 1); } }] },
     'Shock': { spell: { targets: [T.any], *run(g, c) { dmgTo(g, c.src, c.t[0], 2); } } },
     'Storm Strike': { spell: { targets: [T.pump], ai: 'protect', *run(g, c) { g.pump(c.t[0], 1, 0, ['First strike']); yield* g.scry(c.controller, 1); } } },
@@ -184,14 +200,20 @@
       g.say(`${g.players[c.controller].name} creates a token copy of ${card.name}.`, 'token');
       for (const o of old) g.exile(o);
     }, ai: (g, s, pid) => (g.players.some(p => p.gy.some(x => crC(x) && x.movedTurn === g.turnNo)) ? 6 : 0) }] },
-    'Arbiter of Woe': { spell: { addCost: { can: (g, card, pid) => g.creatures(pid).length > 0, *fn(g, c) { const pick = yield* g.sacChoose(c.controller, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.'); return pick.length > 0; } } }, triggers: [etb(function* (g, c) { for (const q of g.opps(c.controller)) { yield* g.discard(q, 1); g.lose(q, 2); } g.draw(c.controller); g.gain(c.controller, 2); })] },
+    'Arbiter of Woe': { spell: { addCost: {
+      can: (g, card, pid, cost, ctx) => g.cfg.v >= 4 ? g.canPayWithChoice(pid, cost || g.spellCost(pid, card, {}), ctx || g.payCtx(card), g.creatures(pid), 1) : g.creatures(pid).length > 0,
+      *fn(g, c) {
+        if (g.cfg.v >= 4) return yield* g.planSacCost(c, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.');
+        const pick = yield* g.sacChoose(c.controller, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.'); return pick.length > 0;
+      }
+    } }, triggers: [etb(function* (g, c) { for (const q of g.opps(c.controller)) { yield* g.discard(q, 1); g.lose(q, 2); } g.draw(c.controller); g.gain(c.controller, 2); })] },
     'Arcanis the Omnipotent': { abilities: [{ tap: true, text: 'Draw three cards', *run(g, c) { g.draw(c.controller, 3); }, ai: () => 7 }, { mana: '{2}{U}{U}', text: 'Return Arcanis to hand', *run(g, c) { g.bounce(c.src); }, ai: () => 0 }] },
     'Billowing Shriekmass': { statics: [{ f: self, cond: (g, s) => threshold(g, s.controller), pt: [2, 1] }], triggers: [etb(function* (g, c) { yield* g.mill(c.controller, 3); })] },
     'Brineborn Cutthroat': { triggers: [onCast(() => true, function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { when: (g, s, e) => e.player === s.controller && g.active !== s.controller })] },
     'Crow of Dark Tidings': { triggers: [etb(function* (g, c) { yield* g.mill(c.controller, 2); }), dies(function* (g, c) { yield* g.mill(c.controller, 2); })] },
     'Dreadwing Scavenger': { statics: [{ f: self, cond: (g, s) => threshold(g, s.controller), pt: [1, 1], kw: ['Deathtouch'] }], triggers: [etb(function* (g, c) { yield* drawDiscard(g, c.controller); }), attacks(function* (g, c) { yield* drawDiscard(g, c.controller); })] },
     'Gleaming Barrier': { triggers: [dies(function* (g, c) { g.token(c.controller, 'Treasure'); })] },
-    'Kiora, the Rising Tide': { triggers: [etb(function* (g, c) { yield* drawDiscard(g, c.controller, 2); }), attacks(function* (g, c) { if (yield* g.may(c.controller, 'Kiora: create Scion of the Deep, an 8/8 Octopus?', { ai: 'yes' })) g.token(c.controller, 'Scion of the Deep'); }, { ifNow: (g, s) => threshold(g, s.controller) })] },
+    'Kiora, the Rising Tide': { triggers: [etb(function* (g, c) { yield* drawDiscard(g, c.controller, 2); }), attacks(function* (g, c) { if (yield* g.may(c.controller, 'Kiora: create Scion of the Deep, an 8/8 Octopus?', { ai: 'yes' })) g.token(c.controller, 'Scion of the Deep'); }, { ifNow: (g, s) => threshold(g, s.controller), intervening: true })] },
     'Bake into a Pie': { spell: { targets: [T.creature], *run(g, c) { g.destroy(c.t[0]); g.token(c.controller, 'Food'); } } },
     'Essence Scatter': { spell: { ai: 'counter', targets: [{ spell: true, text: 'Counter which creature spell?', f: (g, o) => crC(o), ai: 'bad' }], *run(g, c) { const it = c.t[0] && g.stackItemOf(c.t[0]); if (it) g.counterItem(it); } } },
     'Opt': { spell: { ai: 'drawInstant', *run(g, c) { yield* g.scry(c.controller, 1); g.draw(c.controller); } } },
@@ -208,7 +230,7 @@
     if (!pick[0]) return false; g.sacrifice(pick[0]); return true;
   };
   Object.assign(S, {
-    'Alesha, Who Laughs at Fate': { triggers: [attacks(function* (g, c) { g.addCounter(c.src, '+1/+1'); }), endStep(function* (g, c) { const o = c.t[0]; if (o) yield* reanimate(g, o, c.controller) || []; }, { ifNow: raid, targets: [{ ...T.gyCreature, text: 'Return a creature card with mana value up to Alesha\'s power.', f: (g, o, c) => crC(o) && o.def.cmc <= g.pow(c.src) }] })] },
+    'Alesha, Who Laughs at Fate': { triggers: [attacks(function* (g, c) { g.addCounter(c.src, '+1/+1'); }), endStep(function* (g, c) { const o = c.t[0]; if (o) yield* reanimate(g, o, c.controller) || []; }, { ifNow: raid, intervening: true, targets: [{ ...T.gyCreature, text: 'Return a creature card with mana value up to Alesha\'s power.', f: (g, o, c) => crC(o) && o.def.cmc <= g.pow(c.src) }] })] },
     'Battlesong Berserker': { triggers: [{ on: 'attackAll', when: (g, s, e) => e.player === s.controller, targets: [T.mine], *run(g, c) { g.pump(c.t[0], 1, 0, ['Menace']); } }] },
     'Goblin Boarders': { selfCounters: (g, o) => (g.players[o.controller].attackedWith > 0 ? 1 : 0) },
     'High-Society Hunter': { triggers: [attacks(function* (g, c) { if (yield* maySacOther(g, c, 'High-Society Hunter: sacrifice another creature for a +1/+1 counter?')) g.addCounter(c.src, '+1/+1'); }), { on: 'dies', when: (g, s, e) => e.obj !== s && !e.lki.token, *run(g, c) { g.draw(c.controller); } }] },
@@ -223,10 +245,10 @@
         if (k === 's') yield* g.sacChoose(q, o => !g.isT(o, 'Land'), 1, 'Sacrifice a nonland permanent.');
         else if (k === 'd') yield* g.discard(q, 1); else g.lose(q, 3);
       }
-    }, { ifNow: raid })] },
-    'Searslicer Goblin': { triggers: [endStep(function* (g, c) { g.token(c.controller, 'Goblin'); }, { ifNow: raid })] },
-    'Slumbering Cerberus': { keepTapped: (g, s, o) => o === s, triggers: [{ on: 'endStep', when: () => true, *run(g, c) { g.untap(c.src); }, ifNow: (g, s) => morbid(g) && s.tapped }] },
-    'Strongbox Raider': { triggers: [etb(function* (g, c) { const cards = yield* g.exileTop(c.controller, 2); if (!cards.length) return; const pick = yield* g.pickCards(c.controller, cards, 'Strongbox Raider: choose a card you may play until the end of your next turn.', 1, 1, { ai: 'best' }); if (pick[0]) g.allowPlay(pick[0], c.controller, g.nextOwnTurn(c.controller)); }, { ifNow: raid })] },
+    }, { ifNow: raid, intervening: true })] },
+    'Searslicer Goblin': { triggers: [endStep(function* (g, c) { g.token(c.controller, 'Goblin'); }, { ifNow: raid, intervening: true })] },
+    'Slumbering Cerberus': { keepTapped: (g, s, o) => o === s, triggers: [{ on: 'endStep', when: () => true, *run(g, c) { g.untap(c.src); }, ifNow: (g, s) => morbid(g) && s.tapped, ifRes: morbid }] },
+    'Strongbox Raider': { triggers: [etb(function* (g, c) { const cards = yield* g.exileTop(c.controller, 2); if (!cards.length) return; const pick = yield* g.pickCards(c.controller, cards, 'Strongbox Raider: choose a card you may play until the end of your next turn.', 1, 1, { ai: 'best' }); if (pick[0]) g.allowPlay(pick[0], c.controller, g.nextOwnTurn(c.controller)); }, { ifNow: raid, intervening: true })] },
     'Vampire Gourmand': { triggers: [attacks(function* (g, c) { if (yield* maySacOther(g, c, 'Vampire Gourmand: sacrifice another creature to draw and be unblockable?')) { g.draw(c.controller); g.grant(c.src, ['Unblockable']); } })] },
     'Burst Lightning': { spell: { targets: [T.any], *run(g, c) { dmgTo(g, c.src, c.t[0], c.kicked ? 4 : 2); } } },
     'Fake Your Own Death': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (!o) return; g.pump(o, 2, 0); const pid = c.controller; o.onDie = { turn: g.turnNo, pid, text: 'Fake Your Own Death', *run(gg, x) { if (x.zone === 'gy') yield* gg.enterBF(x, x.owner, { tapped: true }); gg.token(pid, 'Treasure'); } }; } } },
@@ -243,7 +265,7 @@
     'Giant Cindermaw': { noLifeGain: true },
     'Halana and Alena, Partners': { triggers: [myCombat(function* (g, c) { const o = c.t[0]; if (o) { g.addCounter(o, '+1/+1', Math.max(0, g.pow(c.src))); g.grant(o, ['Haste']); } }, { targets: [{ ...T.mine, text: 'Put counters on another creature you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src }] })] },
     'Mild-Mannered Librarian': { abilities: [{ mana: '{3}{G}', text: 'Become a Werewolf: two counters, draw', cond: (g, s) => !s.librarianUsed, *preRun(g, c) { c.src.librarianUsed = true; }, *run(g, c) { g.addCounter(c.src, '+1/+1', 2); g.draw(c.controller); }, ai: late }] },
-    'Nessian Hornbeetle': { triggers: [myCombat(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => power4(g, s.controller, s) })] },
+    'Nessian Hornbeetle': { triggers: [myCombat(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => power4(g, s.controller, s), intervening: true })] },
     'Ruby, Daring Tracker': { triggers: [attacks(function* (g, c) { g.pump(c.src, 2, 2); }, { ifNow: (g, s) => power4(g, s.controller) })] },
     'Spinner of Souls': { triggers: [{ on: 'dies', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && !e.lki.token, *run(g, c) {
       const pid = c.controller, p = g.players[pid]; if (p.physical || !(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
@@ -268,7 +290,7 @@
     'Felidar Savior': { triggers: [etb(function* (g, c) { for (const o of c.t[0] || []) g.addCounter(o, '+1/+1'); }, { targets: [{ text: 'Choose up to two other creatures you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && o !== c.src, n: 2, min: 0, ai: 'goodMany' }] })] },
     'Good-Fortune Unicorn': { triggers: [othersEnter(null, function* (g, c) { g.addCounter(c.ev.obj, '+1/+1'); })] },
     'Helpful Hunter': { triggers: [etb(function* (g, c) { g.draw(c.controller); })] },
-    'Leonin Vanguard': { triggers: [myCombat(function* (g, c) { g.pump(c.src, 1, 1); g.gain(c.controller, 1); }, { ifNow: (g, s) => g.creatures(s.controller).length >= 3 })] },
+    'Leonin Vanguard': { triggers: [myCombat(function* (g, c) { g.pump(c.src, 1, 1); g.gain(c.controller, 1); }, { ifNow: (g, s) => g.creatures(s.controller).length >= 3, intervening: true })] },
     'Regal Caracal': { statics: [{ f: mineOther(cat), pt: [1, 1], kw: ['Lifelink'] }], triggers: [etb(function* (g, c) { g.token(c.controller, 'Cat Lifelink', 2); })] },
     'Wary Thespian': { triggers: [etb(function* (g, c) { yield* g.surveil(c.controller, 1); }), dies(function* (g, c) { yield* g.surveil(c.controller, 1); })] },
     'Claws Out': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'blockers' && g.combat && g.combat.attackers.length >= 2 ? 7 : -1), *run(g, c) { pumpTeam(g, c.controller, 2, 2); } } },
@@ -319,23 +341,41 @@
 
   // ---------- Morbid Machinations (black-green) ----------
   Object.assign(S, {
-    'Cackling Prowler': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: morbid })] },
-    'Infernal Vessel': { triggers: [dies(function* (g, c) { const o = c.src; if (o.zone !== 'gy') return; o.vesselDemon = true; yield* g.enterBF(o, o.owner, { counters: 2 }); g.say(`${o.name} returns as a Demon.`); }, { ifNow: (g, s) => !s.vesselDemon })] },
-    'Needletooth Pack': { triggers: [endStep(function* (g, c) { if (c.t[0]) g.addCounter(c.t[0], '+1/+1', 2); }, { ifNow: morbid, targets: [T.mine] })] },
+    'Cackling Prowler': { triggers: [endStep(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: morbid, intervening: true })] },
+    'Infernal Vessel': { *asEnters(g, o) {
+      if (o.vesselReturnZcc !== o.zcc) return;
+      delete o.vesselReturnZcc;
+      g.addTemp(o, { sub: ['Demon'], until: 'ltb' });
+    }, triggers: [dies(function* (g, c) {
+      const o = c.src;
+      if (o.zone !== 'gy' || o.zcc !== c.ev.vesselDeathZcc) return;
+      o.vesselReturnZcc = o.zcc + 1;
+      yield* g.enterBF(o, o.owner, { counters: 2 });
+      g.say(`${o.name} returns as a Demon.`);
+    }, { when(g, s, e) {
+      if (e.obj !== s || e.lki.subs.has('Demon')) return false;
+      e.vesselDeathZcc = s.zcc;
+      return true;
+    } })] },
+    'Needletooth Pack': { triggers: [endStep(function* (g, c) { if (c.t[0]) g.addCounter(c.t[0], '+1/+1', 2); }, { ifNow: morbid, intervening: true, targets: [T.mine] })] },
     // Casting it from the graveyard by removing six counters is not modeled.
     'Quilled Greatwurm': { triggers: [{ on: 'dmgPlayer', when: (g, s, e) => e.combat && e.src.controller === s.controller && g.active === s.controller && e.src.zone === 'bf', *run(g, c) { g.addCounter(c.ev.src, '+1/+1', c.ev.n); } }, { on: 'dmgObj', when: (g, s, e) => e.combat && e.src.controller === s.controller && g.active === s.controller && e.src.zone === 'bf', *run(g, c) { g.addCounter(c.ev.src, '+1/+1', c.ev.n); } }] },
     'Reassembling Skeleton': { abilities: [{ zone: 'gy', mana: '{1}{B}', text: 'Return to the battlefield tapped', *run(g, c) { if (c.src.zone === 'gy') yield* g.enterBF(c.src, c.controller, { tapped: true }); }, ai: late }] },
     'Tragic Banshee': { triggers: [etb(function* (g, c) { const o = c.t[0]; if (!o) return; const n = morbid(g) ? 13 : 1; g.pump(o, -n, -n); }, { targets: [T.foe] })] },
-    'Wardens of the Cycle': { triggers: [endStep(function* (g, c) { const pid = c.controller; const a = yield* g.choose(pid, 'Wardens of the Cycle: choose one.', [{ label: 'Gain 2 life' }, { label: 'Draw a card and lose 1 life' }], 1, 1, { force: true, ai: g.players[pid].life > 8 ? 'second' : 'first' }); if (a[0] === 1) { g.draw(pid); g.lose(pid, 1); } else g.gain(pid, 2); }, { ifNow: morbid })] },
+    'Wardens of the Cycle': { triggers: [endStep(function* (g, c) { const pid = c.controller; const a = yield* g.choose(pid, 'Wardens of the Cycle: choose one.', [{ label: 'Gain 2 life' }, { label: 'Draw a card and lose 1 life' }], 1, 1, { force: true, ai: g.players[pid].life > 8 ? 'second' : 'first' }); if (a[0] === 1) { g.draw(pid); g.lose(pid, 1); } else g.gain(pid, 2); }, { ifNow: morbid, intervening: true })] },
     'Undying Malice': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (o) o.onDie = { turn: g.turnNo, pid: c.controller, text: 'Undying Malice', *run(gg, x) { if (x.zone === 'gy') yield* gg.enterBF(x, x.owner, { tapped: true, counters: 1 }); } }; } } },
     'Eaten Alive': { spell: { targets: [{ text: 'Exile target creature.', f: isC, ai: 'bad' }], addCost: {
-      can: (g, card, pid) => g.creatures(pid).length > 0 || g.canPay(pid, MTG.parseCost('{4}{B}'), g.payCtx(card)),
+      can: (g, card, pid, cost, ctx) => (g.cfg.v >= 4 ? g.canPayWithChoice(pid, cost || g.spellCost(pid, card, {}), ctx || g.payCtx(card), g.creatures(pid), 1) : g.creatures(pid).length > 0) || canPayEatenAlive(g, card, pid),
       *fn(g, c) {
-        const pid = c.controller, canSac = g.creatures(pid).length > 0, canPay = g.canPay(pid, MTG.parseCost('{4}{B}'), g.payCtx(c.src));
+        const pid = c.controller, canSac = g.cfg.v >= 4 ? g.canPayWithChoice(pid, g.spellCost(pid, c.src, c), g.payCtx(c.src, { exclude: c._exclude }), g.creatures(pid), 1) : g.creatures(pid).length > 0, canPay = canPayEatenAlive(g, c.src, pid);
         const opts = [...(canSac ? [{ label: 'Sacrifice a creature' }] : []), ...(canPay ? [{ label: 'Pay {3}{B}' }] : [])]; if (!opts.length) return false;
         const a = opts.length > 1 ? yield* g.choose(pid, 'Eaten Alive: extra cost.', opts, 1, 1, { force: true, ai: 'first' }) : [0];
-        if (opts[a[0] || 0].label.startsWith('Sacrifice')) { const pick = yield* g.sacChoose(pid, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.'); return pick.length > 0; }
-        return g.pay(pid, MTG.parseCost('{3}{B}'), g.payCtx(c.src));
+        if (opts[a[0] || 0].label.startsWith('Sacrifice')) {
+          if (g.cfg.v >= 4) return yield* g.planSacCost(c, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.');
+          const pick = yield* g.sacChoose(pid, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.'); return pick.length > 0;
+        }
+        c.alt = eatenAliveMana;
+        return true;
       } }, *run(g, c) { if (c.t[0]) g.exile(c.t[0]); } } },
     'Vampiric Rites': { abilities: [{ mana: '{1}{B}', sacFilter: (g, x) => isC(g, x), text: 'Sacrifice a creature: gain 1, draw', *run(g, c) { g.gain(c.controller, 1); g.draw(c.controller); }, ai: (g, s, pid) => (g.creatures(pid).some(o => o.token) && late(g, s, pid) ? 4 : 0) }] },
   });

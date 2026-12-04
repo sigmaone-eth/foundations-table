@@ -55,7 +55,8 @@ Commands ran on 2026-11-10. The sim numbers were reproduced exactly by a second,
 
 | Check | Result |
 |---|---|
-| Rules scenario checks | 335 passed, 0 failed |
+| Rules scenario checks | 373 passed, 0 failed (2026-12-04) |
+| v4 rules checks (`tools/test-v4.mjs`) | 124 passed, 0 failed (2026-12-04) |
 | Undo fuzz, digital / physical | 30 / 30 finished; 454 / 443 undos; 0 / 0 bad |
 | Avatar fuzz, digital / physical | 150 / 150 finished; 0 / 0 errors |
 | Simulator demos | 781 demos, 0 errors, 0 cards unused |
@@ -133,7 +134,8 @@ These numbers measure how well the computer pilots each deck, not how good the r
 5. **Undo stops at a commit.** Passing priority, computer actions, confirmed attackers or blockers, mulligans, random or hidden information, and physical-table instructions can clear the undo buffer. It is not an unrestricted rewind.
 6. **Auto-pass still skips some response windows.** Without stops or Full Control, digital mode can pass upkeep, draw, main phases and beginning of combat even with a legal instant. Physical caution also depends on open mana or a known response. Set phase stops or use Full Control when needed.
 7. **Sound needs browser audio support and a click or key press.** Headless sound checks do not prove that it is audible.
-8. **Saves depend on prompt order.** Existing fixtures pass, but arbitrary older saves are not all covered. Trigger ordering is gated at `cfg.v >= 2`; damage splitting and waterbending choices are gated at `cfg.v >= 3`.
+8. **Saves depend on prompt order.** Existing fixtures pass, but arbitrary older saves are not all covered. Trigger ordering is gated at `cfg.v >= 2`; damage splitting and waterbending choices are gated at `cfg.v >= 3`; the 2026-12-04 audit fixes are gated at `cfg.v >= 4` (new games), and `tools/test-v4.mjs` checks both sides of each gate.
+9. **Audit findings fixed under `cfg.v >= 4`** (2026-12-04, three-model audit; reports in `tasks/`, gitignored): the active player leaving mid-turn no longer skips the rest of the turn; death triggers use last-known abilities; intervening-if conditions are rechecked on resolution; London mulligan with simultaneous decisions (the free first mulligan is kept in Commander, Arena and Avatar by owner decision); block requirements and costs are validated as a whole; the monarch draw and steal use the stack; additional costs are planned before mana and committed after; Ilysian Caryatid's two mana are one color; Orb of Dragonkind pays {1} for two Dragon-only mana; Earth Rumble earthbends, then a reflexive fight trigger. Older saves (`v < 4`) keep the old behaviour.
 
 ## Not verified
 
