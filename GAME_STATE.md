@@ -45,6 +45,7 @@ These features are present in the code. Headless checks are listed below; browse
 - Life changes, damage, deaths, commander damage and game-end summaries have visual feedback.
 - Card movement (2026-12-04): cards fly from hand, the centre spot or the stack to their battlefield slot and the real card appears as the flight lands; spells fly to the graveyard on resolution; permanents that leave fly to their graveyard, exile, command or library tile; blockers lean toward their attacker; the hand closes gaps smoothly and a hovered card no longer flickers. A click, Next, Space or Enter during the computer's presentation skips the rest of it and never answers the decision that follows. Checked in the browser on desktop width; phone width and reduced motion were checked only in the code.
 - Synthesized sound follows table actions; mute and volume settings are saved.
+- Setup lists Physical deck vs computer last, and new visitors start on Virtual deck. Until turn 1 (mulligans and opening questions) a "Back to setup" button drops the game and returns to setup, for a wrong mode or deck.
 - Stats show game history, filters, deck results and multiplayer placing; individual records can be deleted or all records reset.
 - Report bug prepares a report with game context and recent moves, then opens a prefilled form for the player to submit.
 

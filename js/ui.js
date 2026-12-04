@@ -91,7 +91,7 @@
   }
 
   const app = $('#app');
-  const S = { screen: 'intro', set: store.get('ft-set') || 'foundations', mode: store.get('ft-mode') || 'physical', decks: store.get('ft-decks') || ['wretched-ranks', 'reign-of-dragons'], jump: store.get('ft-jump') || [[], []], arena: store.get('ft-arena') || ['keep-the-peace', 'goblins-everywhere', 'arcane-aerialists', 'path-of-power'], players: [3, 4].includes(store.get('ft-players')) ? store.get('ft-players') : 2, game: null, sim: null };
+  const S = { screen: 'intro', set: store.get('ft-set') || 'foundations', mode: store.get('ft-mode') || 'digital', decks: store.get('ft-decks') || ['wretched-ranks', 'reign-of-dragons'], jump: store.get('ft-jump') || [[], []], arena: store.get('ft-arena') || ['keep-the-peace', 'goblins-everywhere', 'arcane-aerialists', 'path-of-power'], players: [3, 4].includes(store.get('ft-players')) ? store.get('ft-players') : 2, game: null, sim: null };
   const AVATAR_ART = ['aang-tutorial', 'zuko-tutorial', 'earthbending'].map(id => MTG_PACKS[id].face);
   const ARENA_ART = ['goblins-everywhere', 'arcane-aerialists', 'cat-attack'].map(id => MTG_ARENA[id].face);
   // A save from a pack list that no longer exists can't be resumed.
@@ -166,11 +166,11 @@
 
   // ---------- Menu ----------
   const MODES = [
-    { id: 'physical', t: 'Physical deck vs computer', d: 'Play your real cards at the table. You report plays here and the computer runs the other deck.' },
     { id: 'digital', t: 'Virtual deck vs computer', d: 'Play on screen with the full deck, like an online client.' },
     { id: 'watch', t: 'Watch a match', d: 'Two computer players, with pause and speed controls.' },
     { id: 'batch', t: 'Simulate many games', d: 'Run a batch and see win rates for any two decks.' },
     { id: 'lab', t: 'Card simulator', d: 'Pick any card in a deck. Read how it works, then watch it played on a real table.' },
+    { id: 'physical', t: 'Physical deck vs computer', d: 'Play your real cards at the table. You report plays here and the computer runs the other deck.' },
   ];
   function menu() {
     S.screen = 'menu';
@@ -1817,6 +1817,10 @@
     document.body.appendChild(bg); return bg;
   }
   function closeModal() { const m = $('#mbg'); if (m) m.remove(); }
+  // Before turn 1 (mulligans, opening questions) a wrong mode or deck can be undone: drop this game and go back to setup.
+  const canBack = () => !isWatch() && G.g && G.g.turnNo === 0 && !G.g.over;
+  const backBtn = () => (canBack() ? '<button class="btn back" id="backsetup">← Back to setup</button>' : '');
+  function bindBack(m) { const b = $('#backsetup', m); if (b) b.onclick = () => { store.del('ft-save'); uiAction('quit', {}); }; }
   function openChoiceModal(d) {
     const g = G.g;
     if (d.kind === 'number') {
@@ -1830,8 +1834,8 @@
     const cardOpts = d.options.every(o => o.obj);
     const preview = d.card && g.obj(d.card.id || d.card);
     if (!cardOpts) {
-      const m = modal(`<h2>${esc(d.prompt)}</h2><div class="opts">${preview ? `<img src="${imgOf(preview)}" alt="" style="width:170px;border-radius:9px;justify-self:center">` : ''}${d.options.map((o, i) => `<button data-i="${i}">${esc(o.label)}</button>`).join('')}</div><div class="row-btns">${canCancel() ? '<button class="btn" id="cn">Cancel</button>' : ''}</div>`);
-      m.dataset.choice = 1;
+      const m = modal(`<h2>${esc(d.prompt)}</h2><div class="opts">${preview ? `<img src="${imgOf(preview)}" alt="" style="width:170px;border-radius:9px;justify-self:center">` : ''}${d.options.map((o, i) => `<button data-i="${i}">${esc(o.label)}</button>`).join('')}</div><div class="row-btns">${backBtn()}${canCancel() ? '<button class="btn" id="cn">Cancel</button>' : ''}</div>`);
+      m.dataset.choice = 1; bindBack(m);
       // One pick answers at once. Choose-two spells (Austere Command, escalate) toggle, then confirm.
       if (d.max > 1) {
         G.picks = [];
@@ -1885,6 +1889,7 @@
       : `${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}`;
     const mullBtn = v4 && bottom + 1 >= d.hand.length ? 'Mulligan to 0' : 'Mulligan';
     const m = modal(`<h2>${head}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">${mullBtn}</button><button class="btn main" id="keep">Keep</button></div>`);
+    $('.row-btns', m).insertAdjacentHTML('afterbegin', backBtn()); bindBack(m);
     $('#keep', m).onclick = () => { closeModal(); answer(true); };
     $('#mull', m).onclick = () => { closeModal(); answer(false); };
   }
