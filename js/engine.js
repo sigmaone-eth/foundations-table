@@ -719,6 +719,7 @@
         if (o.controller !== pid || o.tapped) continue;
         // Its own {T} or "sacrifice this" is part of the cost, so it can't also make mana for it.
         if (this.cfg.v >= 4 && ctx.src === o && ctx.ability && (ctx.ability.tap || ctx.ability.sac === 'self')) continue;
+        if (this.cfg.v >= 4 && ctx.exclude && ctx.exclude.includes(o)) continue;
         if (this.isCreature(o) && o.sick && !this.has(o, 'Haste')) {
           if (!(ctx.improvise && this.isT(o, 'Artifact')) && !ctx.waterbend) continue;
         }
@@ -823,6 +824,85 @@
       return { pool: { before: p.pool, after: pool }, sources: sources.filter(s => s.used) };
     }
     canPay(pid, cost, ctx) { return !!this.planPayment(pid, cost, ctx); }
+    // True if n distinct objects from cands can be excluded (sacrificed/tapped/bounced) while leaving cost payable.
+    canPayWithChoice(pid, cost, ctx, cands, n = 1) {
+      if (cands.length < n) return false;
+      const baseEx = ctx && ctx.exclude ? ctx.exclude : [];
+      if (n <= 0) return this.canPay(pid, cost, ctx);
+      const byObj = new Map(this.manaSources(pid, ctx).map(s => [s.o, s]));
+      const manaCands = []; let nonMana = 0;
+      for (const o of cands) { if (byObj.has(o)) manaCands.push(o); else nonMana++; }
+      const need = Math.max(0, n - nonMana);
+      if (need === 0) return this.canPay(pid, cost, ctx);
+      if (need === manaCands.length) return this.canPay(pid, cost, { ...ctx, exclude: baseEx.concat(manaCands) });
+      // Group identical mana profiles so many copies (e.g. Treasures) don't explode combinations.
+      const groups = [], idx = new Map();
+      for (const o of manaCands) {
+        const s = byObj.get(o), key = s.units.map(u => u.join('/')).join('+') + (s.improv ? '|i' : '');
+        let g = idx.get(key); if (g === undefined) { g = groups.length; idx.set(key, g); groups.push([]); }
+        groups[g].push(o);
+      }
+      let budget = 128; const picked = [];
+      const dfs = (gi, left) => {
+        if (left === 0) return --budget >= 0 && this.canPay(pid, cost, { ...ctx, exclude: baseEx.concat(picked) });
+        if (gi >= groups.length) return false;
+        let remAfter = 0; for (let k = gi + 1; k < groups.length; k++) remAfter += groups[k].length;
+        const grp = groups[gi], lo = Math.max(0, left - remAfter), hi = Math.min(left, grp.length);
+        for (let take = lo; take <= hi; take++) {
+          for (let j = 0; j < take; j++) picked.push(grp[j]);
+          if (dfs(gi + 1, left - take)) return true;
+          picked.length -= take;
+        }
+        return false;
+      };
+      return dfs(0, need);
+    }
+    // Picks n objects from cands for an additional cost without breaking mana payment (v4).
+    *chooseCostObjs(pid, cands, n, cost, ctx, prompt, extra = {}) {
+      if (cands.length < n || !this.canPayWithChoice(pid, cost, ctx, cands, n)) return null;
+      const baseEx = ctx && ctx.exclude ? ctx.exclude : [];
+      const manaSet = new Set(this.manaSources(pid, ctx).map(s => s.o));
+      // Non-mana objects can always participate once a valid n-subset exists; only mana sources need checking.
+      const legal = cands.filter(x => !manaSet.has(x) || (n === 1
+        ? this.canPay(pid, cost, { ...ctx, exclude: baseEx.concat([x]) })
+        : this.canPayWithChoice(pid, cost, { ...ctx, exclude: baseEx.concat([x]) }, cands.filter(y => y !== x), n - 1)));
+      if (legal.length < n) return null;
+      const valid = arr => arr.length === n && this.canPay(pid, cost, { ...ctx, exclude: baseEx.concat(arr) });
+      const ok = picks => valid([...new Set(picks)].map(i => legal[i]).filter(Boolean));
+      const pick = yield* this.chooseObjs(pid, legal, prompt, n, n, n > 1 ? { ...extra, check: ok } : extra);
+      const uniq = [...new Set(pick)];
+      if (valid(uniq)) return uniq;
+      if (this.players[pid].kind === 'ai') {
+        const ordered = legal.filter(x => !manaSet.has(x)).concat(legal.filter(x => manaSet.has(x)));
+        let budget = 128; const sub = [];
+        const find = i => {
+          if (sub.length === n) return --budget >= 0 && valid(sub);
+          if (ordered.length - i < n - sub.length) return false;
+          sub.push(ordered[i]); if (find(i + 1)) return true; sub.pop();
+          return find(i + 1);
+        };
+        if (find(0)) return sub;
+      }
+      return null;
+    }
+    *planSacCost(c, f, n = 1, prompt) {
+      c._exclude = c._exclude || []; c._commit = c._commit || [];
+      const pid = c.controller, cost = this.spellCost(pid, c.src, c), ctx = this.payCtx(c.src, { exclude: c._exclude });
+      const pick = yield* this.chooseCostObjs(pid, this.mine(pid, f), n, cost, ctx, prompt, { ai: 'sacrifice' });
+      if (!pick) return false;
+      c._exclude.push(...pick);
+      c._commit.push(() => this.batch(() => { for (const o of pick) this.sacrifice(o); }));
+      return true;
+    }
+    *planTapCost(c, f, n = 1, prompt) {
+      c._exclude = c._exclude || []; c._commit = c._commit || [];
+      const pid = c.controller, cost = this.spellCost(pid, c.src, c), ctx = this.payCtx(c.src, { exclude: c._exclude });
+      const pick = yield* this.chooseCostObjs(pid, this.mine(pid, f), n, cost, ctx, prompt, { ai: 'tapCost' });
+      if (!pick) return false;
+      c._exclude.push(...pick);
+      c._commit.push(() => pick.forEach(o => this.tap(o)));
+      return true;
+    }
     availableMana(pid, ctx = {}) {
       let n = Object.values(this.players[pid].pool).reduce((a, b) => a + b, 0);
       for (const s of this.manaSources(pid, ctx)) n += s.units.length;
@@ -864,7 +944,8 @@
       // Games saved before this (cfg.v < 3) keep the automatic choice so they replay the same.
       if (ctx.waterbend && this.cfg.v >= 3 && this.players[pid].kind === 'human' && !this.players[pid].physical) {
         const need = this.unpaid(pid, cost);
-        const opts = this.bf.filter(o => o.controller === pid && !o.tapped && (this.isT(o, 'Artifact') || this.isCreature(o)));
+        const skip = o => this.cfg.v >= 4 && ((ctx.exclude && ctx.exclude.includes(o)) || (ctx.src === o && ctx.ability && (ctx.ability.tap || ctx.ability.sac === 'self')));
+        const opts = this.bf.filter(o => o.controller === pid && !o.tapped && !skip(o) && (this.isT(o, 'Artifact') || this.isCreature(o)));
         const max = Math.min(need.g, opts.length);
         if (max > 0) {
           const rest = picks => ({ ...cost, g: Math.max(0, (cost.g || 0) - picks.length) });
@@ -887,7 +968,8 @@
         const need = this.unpaid(pid, cost);
         const colors = ['W', 'U', 'B', 'R', 'G', 'C'].filter(k => need[k] > 0);
         if (!colors.length && !need.g) break;
-        const sources = this.manaSources(pid).filter(x => !x.improv && (need.g > 0 || x.units.some(u => colors.some(k => u.includes(k)))) && this.stillPayable(pid, cost, ctx, x)).map(x => x.o.id);
+        const skipSrc = x => this.cfg.v >= 4 && ((ctx.exclude && ctx.exclude.includes(x.o)) || (ctx.src === x.o && ctx.ability && (ctx.ability.tap || ctx.ability.sac === 'self')));
+        const sources = this.manaSources(pid).filter(x => !x.improv && !skipSrc(x) && (need.g > 0 || x.units.some(u => colors.some(k => u.includes(k)))) && this.stillPayable(pid, cost, ctx, x)).map(x => x.o.id);
         if (!sources.length) break;
         const a = yield { kind: 'pay', player: pid, prompt: `Pay ${costStr(need)}: tap your mana sources.`, cost: need, sources };
         const o = sources.includes(a) ? this.obj(a) : null;
@@ -996,18 +1078,43 @@
       if (this.cfg.v >= 4) c._deferTargeted = true;
       if (!(yield* this.chooseTargets(specs, c))) { card.zone = from; return false; }
       card.zone = from;
-      if (sp.addCost) {
-        if (sp.addCost.discard) {
+      if (this.cfg.v >= 4) {
+        // v4 (CR 601.2g-h): verify/choose additional costs with mana reserved, pay mana, then commit non-mana costs.
+        c._exclude = []; c._commit = [];
+        const untappedBefore = new Set(this.bf.filter(o => !o.tapped)), poolBefore = { ...this.players[pid].pool };
+        const fail = () => {
+          card.zone = from;
+          for (const o of untappedBefore) if (o.zone === 'bf' && o.tapped) o.tapped = false;
+          this.players[pid].pool = poolBefore; this.touch();
+          return false;
+        };
+        if (sp.addCost && sp.addCost.discard) {
           const handLeft = (this.players[pid].physical ? this.players[pid].hand : this.players[pid].hand.filter(x => x !== card));
+          if ((this.handSize(pid) - (card.zone === 'hand' ? 1 : 0)) < 1 || !handLeft.length) return fail();
+          if (!this.canPay(pid, this.spellCost(pid, card, c), this.payCtx(card, { exclude: c._exclude }))) { this.say(`${this.players[pid].name} could not pay for ${card.name}.`); return fail(); }
           const pick = yield* this.pickCards(pid, handLeft, `Discard a card to cast ${card.name}.`, 1, 1, { ai: 'discard' });
-          for (const x of pick) { this.say(`${this.players[pid].name} discards ${x.name}.`, 'discard'); this.move(x, 'gy'); }
-          c.discarded = pick;
+          if (!pick.length) return fail();
+          c._commit.push(() => { for (const x of pick) { this.say(`${this.players[pid].name} discards ${x.name}.`, 'discard'); this.move(x, 'gy'); } c.discarded = pick; });
         }
+        if (c.altExtra && (yield* c.altExtra(this, c)) === false) return fail();
+        if (sp.addCost && sp.addCost.fn && !c.free && (yield* sp.addCost.fn(this, c)) === false) return fail();
+        const cost = this.spellCost(pid, card, c), pctx = this.payCtx(card, { exclude: c._exclude });
+        if (!this.canPay(pid, cost, pctx) || !(yield* this.payPrompted(pid, cost, pctx))) { this.say(`${this.players[pid].name} could not pay for ${card.name}.`); return fail(); }
+        for (const fn of c._commit) fn();
+      } else {
+        if (sp.addCost) {
+          if (sp.addCost.discard) {
+            const handLeft = (this.players[pid].physical ? this.players[pid].hand : this.players[pid].hand.filter(x => x !== card));
+            const pick = yield* this.pickCards(pid, handLeft, `Discard a card to cast ${card.name}.`, 1, 1, { ai: 'discard' });
+            for (const x of pick) { this.say(`${this.players[pid].name} discards ${x.name}.`, 'discard'); this.move(x, 'gy'); }
+            c.discarded = pick;
+          }
+        }
+        if (c.altExtra) yield* c.altExtra(this, c);
+        if (sp.addCost && sp.addCost.fn && !c.free) { if ((yield* sp.addCost.fn(this, c)) === false) return false; }
+        const cost = this.spellCost(pid, card, c);
+        if (!(yield* this.payPrompted(pid, cost, this.payCtx(card)))) { this.say(`${this.players[pid].name} could not pay for ${card.name}.`); return false; }
       }
-      if (c.altExtra) yield* c.altExtra(this, c);
-      if (sp.addCost && sp.addCost.fn && !c.free) { if ((yield* sp.addCost.fn(this, c)) === false) return false; }
-      const cost = this.spellCost(pid, card, c);
-      if (!(yield* this.payPrompted(pid, cost, this.payCtx(card)))) { this.say(`${this.players[pid].name} could not pay for ${card.name}.`); return false; }
       if (from === 'command') this.players[pid].cmdCasts++;
       card.exileAlt = null;
       if (opt.fromTop) { /* library top is not hand */ }
@@ -1286,7 +1393,7 @@
         if (!this.canPay(pid, cost, this.payCtx(card))) return;
         if (sp && sp.targets && !this.targetsPossible(sp.targets, card, pid)) return;
         if (sp && sp.modes && !sp.modes.some(m => !m.targets || this.targetsPossible(m.targets, card, pid))) return;
-        if (sp && sp.addCost && sp.addCost.can && !sp.addCost.can(this, card, pid)) return;
+        if (sp && sp.addCost && sp.addCost.can && !sp.addCost.can(this, card, pid, cost, this.payCtx(card))) return;
         if (sp && sp.addCost && sp.addCost.discard && (this.handSize(pid) - (card.zone === 'hand' ? 1 : 0)) < 1) return;
         acts.push({ type: 'cast', id: card.id, label: `Cast ${card.name}${extra.note ? ' ' + extra.note : ''}`, cost, from: card.zone, ...extra });
       };
@@ -1296,7 +1403,8 @@
         tryCard(card, {});
         const d = card.def;
         if (d.altCost && d.altCost.can(this, card, pid) && this.canCastTiming(pid, card)) {
-          if (this.canPay(pid, d.altCost.mana)) acts.push({ type: 'cast', id: card.id, label: `Cast ${card.name} (alternate cost)`, alt: d.altCost.mana, altKey: true, from: 'hand' });
+          const altMana = this.cfg.v >= 4 ? this.spellCost(pid, card, { alt: d.altCost.mana }) : d.altCost.mana;
+          if (this.canPay(pid, altMana, this.cfg.v >= 4 ? this.payCtx(card) : undefined)) acts.push({ type: 'cast', id: card.id, label: `Cast ${card.name} (alternate cost)`, alt: d.altCost.mana, altKey: true, from: 'hand' });
         }
         if (d.cycling && this.canPay(pid, d.cycling)) acts.push({ type: 'cycle', id: card.id, label: `Cycle ${card.name}`, cost: d.cycling, from: 'hand' });
         if (d.landcycling && this.canPay(pid, d.landcycling.cost)) acts.push({ type: 'cycle', id: card.id, label: `${d.landcycling.sub}cycle ${card.name}`, cost: d.landcycling.cost, land: d.landcycling.sub, from: 'hand' });
@@ -1349,13 +1457,23 @@
       if (ab.exhaust && o.exhausted) return false;
       if (ab.tap) { if (o.tapped) return false; if (this.isCreature(o) && o.sick && !this.has(o, 'Haste')) return false; }
       if (ab.sac === 'self' && o.zone !== 'bf') return false;
-      if (ab.sacFilter) { const n = this.count(pid, x => ab.sacFilter(this, x, o)); if (n < (ab.sacN || 1)) return false; }
+      const abCost = this.abCost(o, ab, pid), abCtx = { ability: ab, src: o, noExtraCost: false, waterbend: !!ab.waterbend };
+      if (ab.sacFilter) {
+        const list = this.mine(pid, x => ab.sacFilter(this, x, o)), n = ab.sacN || 1;
+        if (this.cfg.v >= 4 ? !this.canPayWithChoice(pid, abCost, abCtx, list, n) : list.length < n) return false;
+      }
       if (ab.discard && this.handSize(pid) < ab.discard) return false;
       if (ab.lifeCost && this.players[pid].life < ab.lifeCost(this, pid)) return false;
       if (ab.removeCounter && !(o.counters[ab.removeCounter] > 0)) return false;
-      if (ab.tapN) { const n = this.count(pid, x => !x.tapped && (x !== o || !ab.tap) && ab.tapN.f(this, x)); if (n < ab.tapN.n) return false; }
-      if (ab.returnFilter && !this.count(pid, x => ab.returnFilter(this, x))) return false;
-      if (!this.canPay(pid, this.abCost(o, ab, pid), { ability: ab, src: o, noExtraCost: false, waterbend: !!ab.waterbend })) return false;
+      if (ab.tapN) {
+        const list = this.mine(pid, x => !x.tapped && (x !== o || !ab.tap) && ab.tapN.f(this, x));
+        if (this.cfg.v >= 4 ? !this.canPayWithChoice(pid, abCost, abCtx, list, ab.tapN.n) : list.length < ab.tapN.n) return false;
+      }
+      if (ab.returnFilter) {
+        const list = this.mine(pid, x => ab.returnFilter(this, x));
+        if (this.cfg.v >= 4 ? !this.canPayWithChoice(pid, abCost, abCtx, list, 1) : !list.length) return false;
+      }
+      if (!this.canPay(pid, abCost, abCtx)) return false;
       if (ab.targets && !this.targetsPossible(ab.targets, o, pid)) return false;
       return true;
     }
@@ -1414,34 +1532,72 @@
       }
     }
     *activate(pid, o, ab) {
+      const v4 = this.cfg.v >= 4;
+      if (v4) {
+        if (ab.exhaust && o.exhausted) return;
+        if (ab.once && o.usedTurn === this.turnNo) return;
+        if (ab.tap && (o.tapped || (this.isCreature(o) && o.sick && !this.has(o, 'Haste')))) return;
+        if (ab.sac === 'self' && o.zone !== 'bf') return;
+        if (ab.lifeCost && this.players[pid].life < ab.lifeCost(this, pid)) return;
+        if (ab.discard && this.handSize(pid) < ab.discard) return;
+        if (ab.removeCounter && !(o.counters[ab.removeCounter] > 0)) return;
+        if (ab.removeCounters && (o.counters[ab.removeCounters.type] || 0) < ab.removeCounters.n) return;
+      }
       const c = { src: o, controller: pid, t: [], x: 0, ab, lkiSrc: o.zone === 'bf' ? this.snapshot(o) : null };
+      const abCtx = { ability: ab, src: o, waterbend: !!ab.waterbend };
       if (ab.xCost) {
         let max = 0; const base = this.abCost(o, ab, pid);
-        while (max < 40 && this.canPay(pid, addCost(base, { g: max + 1 }))) max++;
+        while (max < 40 && this.canPay(pid, addCost(base, { g: max + 1 }), v4 ? abCtx : undefined)) max++;
         c.x = yield { kind: 'number', player: pid, prompt: `Choose X for ${o.name}.`, min: 0, max, ai: ab.aiX || 'max', card: o.id };
       }
+      if (v4) c._deferTargeted = true;
       if (ab.targets && !(yield* this.chooseTargets(ab.targets, c))) return;
       const cost = addCost(this.abCost(o, ab, pid), { g: c.x });
-      if (!(yield* this.payPrompted(pid, cost, { ability: ab, src: o, waterbend: !!ab.waterbend }))) return;
+      let tapPick = null, retPick = null, sacPick = null;
+      if (v4) {
+        // Choose permanent-based non-mana costs before paying mana so they can't double as mana sources.
+        const exclude = [];
+        if (ab.tapN) {
+          const list = this.mine(pid, x => !x.tapped && (x !== o || !ab.tap) && ab.tapN.f(this, x));
+          tapPick = yield* this.chooseCostObjs(pid, list, ab.tapN.n, cost, { ...abCtx, exclude }, ab.tapN.text || `Tap ${ab.tapN.n} permanents.`, { ai: 'tapCost' });
+          if (!tapPick) return;
+          exclude.push(...tapPick);
+        }
+        if (ab.returnFilter) {
+          const list = this.mine(pid, x => !exclude.includes(x) && ab.returnFilter(this, x));
+          retPick = yield* this.chooseCostObjs(pid, list, 1, cost, { ...abCtx, exclude }, 'Return an artifact you control to hand.', { ai: 'returnArtifact' });
+          if (!retPick) return;
+          exclude.push(...retPick);
+        }
+        if (ab.sacFilter) {
+          const list = this.mine(pid, x => !exclude.includes(x) && ab.sacFilter(this, x, o)), n = ab.sacN || 1;
+          sacPick = yield* this.chooseCostObjs(pid, list, n, cost, { ...abCtx, exclude }, `Sacrifice ${n > 1 ? n + ' permanents' : 'a permanent'} (${o.name}).`, { ai: ab.sacAi || 'sacrifice' });
+          if (!sacPick) return;
+          exclude.push(...sacPick);
+        }
+        const pctx = { ...abCtx, exclude };
+        if (!this.canPay(pid, cost, pctx) || !(yield* this.payPrompted(pid, cost, pctx))) return;
+      } else {
+        if (!(yield* this.payPrompted(pid, cost, abCtx))) return;
+      }
       if (ab.exhaust) o.exhausted = true;
       if (ab.tap) { o.tapped = true; this.touch(); this.fx('tap', { id: o.id }); this.emit('tapped', { obj: o }); }
       if (ab.lifeCost) this.lose(pid, ab.lifeCost(this, pid));
       if (ab.discard) { const d = yield* this.discard(pid, ab.discard); c.discarded = d; }
       if (ab.tapN) {
-        const list = this.mine(pid, x => !x.tapped && ab.tapN.f(this, x));
-        const pick = yield* this.chooseObjs(pid, list, ab.tapN.text || `Tap ${ab.tapN.n} permanents.`, ab.tapN.n, ab.tapN.n, { ai: 'tapCost' });
+        const pick = v4 ? tapPick : yield* this.chooseObjs(pid, this.mine(pid, x => !x.tapped && ab.tapN.f(this, x)), ab.tapN.text || `Tap ${ab.tapN.n} permanents.`, ab.tapN.n, ab.tapN.n, { ai: 'tapCost' });
         pick.forEach(x => this.tap(x));
       }
       if (ab.removeCounter) this.removeCounter(o, ab.removeCounter);
       if (ab.addCounterCost) o.counters[ab.addCounterCost] = (o.counters[ab.addCounterCost] || 0) + 1;
       if (ab.returnFilter) {
-        const pick = yield* this.chooseObjs(pid, this.mine(pid, x => ab.returnFilter(this, x)), 'Return an artifact you control to hand.', 1, 1, { ai: 'returnArtifact' });
+        const pick = v4 ? retPick : yield* this.chooseObjs(pid, this.mine(pid, x => ab.returnFilter(this, x)), 'Return an artifact you control to hand.', 1, 1, { ai: 'returnArtifact' });
         pick.forEach(x => this.bounce(x)); c.returned = pick;
       }
       if (ab.sacFilter) {
         const list = this.mine(pid, x => ab.sacFilter(this, x, o));
         const n = ab.sacN || 1;
-        const pick = yield* this.chooseObjs(pid, list, `Sacrifice ${n > 1 ? n + ' permanents' : 'a permanent'} (${o.name}).`, n, n, { ai: ab.sacAi || 'sacrifice' });
+        const pick = v4 ? sacPick : yield* this.chooseObjs(pid, list, `Sacrifice ${n > 1 ? n + ' permanents' : 'a permanent'} (${o.name}).`, n, n, { ai: ab.sacAi || 'sacrifice' });
         c.sacrificed = pick.map(x => this.snapshot(x));
         this.batch(() => pick.forEach(x => this.sacrifice(x)));
       }
@@ -1453,6 +1609,7 @@
       c.item = item; this.stack.push(item); this.touch();
       this.fxStack(item);
       this.say(`${this.players[pid].name} activates ${o.name}.`, 'ability');
+      if (c._deferTargeted) { c._deferTargeted = false; this.emitTargeted(c); }
       this.wardChecks(c);
       this.emit('activated', { src: o, player: pid });
     }

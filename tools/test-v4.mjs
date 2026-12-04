@@ -623,5 +623,166 @@ for (const v of [3, 4]) {
     }
   }
 }
+// Cast/activate cost verification & rollback (CR 601.2g-h): no half-paid states in v4; v3 unchanged.
+{
+  const runGen = (it, fn) => {
+    let r = it.next();
+    for (let n = 0; !r.done && n < 60; n++) {
+      const d = r.value;
+      const a = fn ? fn(d) : undefined;
+      r = it.next(a !== undefined ? a : (d.kind === 'choose' ? [...Array(Math.max(d.min, 0)).keys()] : d.kind === 'number' ? d.min : true));
+    }
+    return r.value;
+  };
+  // 1. Eaten Alive with a mana dork as the only mana source and only creature: not offered / nothing sacrificed in v4; v3 unchanged.
+  for (const v of [3, 4]) {
+    const g = mk(v);
+    const dork = put(g, 0, 'Ilysian Caryatid');
+    put(g, 1, 'Savannah Lions');
+    const ea = hand(g, 0, 'Eaten Alive');
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === ea.id);
+    const ok = runGen(g.cast(0, ea));
+    if (v >= 4) {
+      check('v4: Eaten Alive with only a mana dork is not offered and sacrifices nothing on cast attempt',
+        !offered && !ok && dork.zone === 'bf' && !dork.tapped && ea.zone === 'hand' && g.stack.length === 0,
+        { offered, ok, dorkZone: dork.zone, tapped: dork.tapped, eaZone: ea.zone });
+    } else {
+      check('v3: Eaten Alive with only a mana dork keeps old behaviour (offered and sacrifices before failing mana)',
+        offered && !ok && dork.zone === 'gy' && ea.zone === 'hand',
+        { offered, ok, dorkZone: dork.zone, eaZone: ea.zone });
+    }
+  }
+  // 2. Arbiter of Woe ({4}{B}{B}, sac a creature): 5 Swamps + mana dork cannot cast in v4; adding a 2nd creature only allows sacrificing the 2nd creature.
+  for (const v of [3, 4]) {
+    const g = mk(v);
+    for (let i = 0; i < 5; i++) put(g, 0, 'Swamp');
+    const dork = put(g, 0, 'Ilysian Caryatid');
+    const arb = hand(g, 0, 'Arbiter of Woe');
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === arb.id);
+    const ok = runGen(g.cast(0, arb));
+    if (v >= 4) {
+      check('v4: Arbiter of Woe cannot sacrifice its needed mana dork (not offered, nothing sacrificed or tapped)',
+        !offered && !ok && dork.zone === 'bf' && !dork.tapped && g.mine(0, o => o.tapped).length === 0 && arb.zone === 'hand',
+        { offered, ok, dorkZone: dork.zone, tapped: g.mine(0, o => o.tapped).length });
+    } else {
+      check('v3: Arbiter of Woe keeps old behaviour (offered and sacrifices dork before failing mana)',
+        offered && !ok && dork.zone === 'gy' && arb.zone === 'hand',
+        { offered, ok, dorkZone: dork.zone, arbZone: arb.zone });
+    }
+  }
+  {
+    const g = mk(4);
+    for (let i = 0; i < 5; i++) put(g, 0, 'Swamp');
+    const dork = put(g, 0, 'Ilysian Caryatid');
+    const fodder = put(g, 0, 'Savannah Lions');
+    const arb = hand(g, 0, 'Arbiter of Woe');
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === arb.id);
+    const ok = runGen(g.cast(0, arb));
+    check('v4: Arbiter of Woe with mana dork + fodder sacrifices fodder, taps dork for mana, and reaches the stack',
+      offered && ok && fodder.zone === 'gy' && dork.zone === 'bf' && dork.tapped && g.stack.some(s => s.src === arb),
+      { offered, ok, fodder: fodder.zone, dork: [dork.zone, dork.tapped], stack: g.stack.map(s => s.label) });
+  }
+  // 3. Discard-cost spell (Thrill of Possibility) with insufficient mana: v4 does not discard; v3 still discards.
+  for (const v of [3, 4]) {
+    const g = mk(v);
+    const mtn = put(g, 0, 'Mountain'); // only 1 mana for {1}{R}
+    const thrill = hand(g, 0, 'Thrill of Possibility');
+    const other = hand(g, 0, 'Savannah Lions');
+    const ok = runGen(g.cast(0, thrill));
+    if (v >= 4) {
+      check('v4: Thrill of Possibility with insufficient mana does not discard or tap lands',
+        !ok && other.zone === 'hand' && thrill.zone === 'hand' && !mtn.tapped && g.stack.length === 0,
+        { ok, other: other.zone, thrill: thrill.zone, tapped: mtn.tapped });
+    } else {
+      check('v3: Thrill of Possibility with insufficient mana keeps old behaviour (discards before failing mana)',
+        !ok && other.zone === 'gy' && thrill.zone === 'hand',
+        { ok, other: other.zone, thrill: thrill.zone });
+    }
+  }
+  // 4. Sephara alternate cost ({W} + tap 4 flyers) with a flying mana dork and 0 Plains.
+  for (const v of [3, 4]) {
+    const g = mk(v);
+    const dork = put(g, 0, 'Ilysian Caryatid'); g.grant(dork, ['Flying']);
+    const flyers = [put(g, 0, 'Dazzling Angel'), put(g, 0, 'Dazzling Angel'), put(g, 0, 'Dazzling Angel')];
+    const seph = hand(g, 0, "Sephara, Sky's Blade");
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === seph.id && a.altKey);
+    const ok = runGen(g.cast(0, seph, { alt: seph.def.altCost.mana, altExtra: seph.def.altCost.extra }));
+    const anyTapped = [dork, ...flyers].some(o => o.tapped);
+    if (v >= 4) {
+      check('v4: Sephara alt cost with flying mana dork as only {W} source + 3 flyers is not offered and taps nothing',
+        !offered && !ok && !anyTapped && seph.zone === 'hand',
+        { offered, ok, anyTapped, zone: seph.zone });
+    } else {
+      check('v3: Sephara alt cost keeps old behaviour (offered and leaves flyers tapped when mana fails)',
+        offered && !ok && anyTapped && seph.zone === 'hand',
+        { offered, ok, anyTapped, zone: seph.zone });
+    }
+  }
+  {
+    const g = mk(4);
+    const giada = put(g, 0, 'Giada, Font of Hope');
+    const flyers = [0, 1, 2, 3].map(() => put(g, 0, 'Dazzling Angel'));
+    const seph = hand(g, 0, "Sephara, Sky's Blade");
+    const offered = g.legalActions(0).some(a => a.type === 'cast' && a.id === seph.id && a.altKey);
+    const ok = runGen(g.cast(0, seph, { alt: seph.def.altCost.mana, altExtra: seph.def.altCost.extra }));
+    check('v4: Sephara alt cost with Giada + 4 other flyers taps Giada for {W} and the 4 flyers for alt cost',
+      offered && ok && giada.tapped && flyers.every(f => f.tapped) && g.stack.some(s => s.src === seph),
+      { offered, ok, giadaTapped: giada.tapped, flyersTapped: flyers.map(f => f.tapped) });
+  }
+  // 5. Activated abilities in v4: tapN (Purple Pentapus), sacFilter (Sai + Treasures), discard/lifeCost (Cryptbreaker, War Room).
+  {
+    const g = mk(4);
+    put(g, 0, 'Swamp'); put(g, 0, 'Swamp');
+    const dork = put(g, 0, 'Ilysian Caryatid');
+    const pent = g.newObj('Purple Pentapus', 0); pent.zone = 'gy'; g.players[0].gy.push(pent);
+    const offered = g.legalActions(0).some(a => a.type === 'ability' && a.id === pent.id);
+    runGen(g.activate(0, pent, pent.def.abilities[0]));
+    check('v4: Purple Pentapus cannot double-use a mana dork for both {2}{B} and tapN',
+      !offered && g.mine(0, o => o.tapped).length === 0 && pent.zone === 'gy' && g.stack.length === 0,
+      { offered, tapped: g.mine(0, o => o.tapped).length, stack: g.stack.length });
+    const fodder = put(g, 0, 'Savannah Lions');
+    const offered2 = g.legalActions(0).some(a => a.type === 'ability' && a.id === pent.id);
+    runGen(g.activate(0, pent, pent.def.abilities[0]));
+    check('v4: Purple Pentapus activates cleanly when a separate untapped creature is available',
+      offered2 && dork.tapped && fodder.tapped && g.stack.some(s => s.src === pent),
+      { offered2, dorkTapped: dork.tapped, fodderTapped: fodder.tapped, stack: g.stack.map(s => s.label) });
+  }
+  {
+    const g = mk(4);
+    const sai = put(g, 0, 'Sai, Master Thopterist');
+    g.token(0, 'Treasure', 2); g.pending = [];
+    const offered2 = g.legalActions(0).some(a => a.type === 'ability' && a.id === sai.id);
+    runGen(g.activate(0, sai, sai.def.abilities[0]));
+    const leftAfterFail = g.mine(0, o => o.name === 'Treasure').length;
+    check('v4: Sai with only 2 Treasures cannot pay both {1}{U} and sac 2 artifacts (nothing sacrificed)',
+      !offered2 && leftAfterFail === 2 && g.stack.length === 0,
+      { offered2, leftAfterFail, stack: g.stack.length });
+    g.token(0, 'Treasure', 2); g.pending = [];
+    const offered4 = g.legalActions(0).some(a => a.type === 'ability' && a.id === sai.id);
+    runGen(g.activate(0, sai, sai.def.abilities[0]));
+    check('v4: Sai with 4 Treasures pays {1}{U} with 2 and sacrifices the other 2',
+      offered4 && g.mine(0, o => o.name === 'Treasure').length === 0 && g.stack.some(s => s.src === sai),
+      { offered4, left: g.mine(0, o => o.name === 'Treasure').length, stack: g.stack.map(s => s.label) });
+  }
+  {
+    const g = mk(4);
+    const cb = put(g, 0, 'Cryptbreaker');
+    put(g, 0, 'Swamp'); put(g, 0, 'Swamp');
+    // 0 cards in hand: activate must not spend mana or tap Cryptbreaker.
+    runGen(g.activate(0, cb, cb.def.abilities[0]));
+    check('v4: Cryptbreaker with 0 cards in hand spends no mana and stays untapped',
+      !cb.tapped && g.mine(0, o => o.tapped).length === 0 && g.stack.length === 0,
+      { cbTapped: cb.tapped, tapped: g.mine(0, o => o.tapped).length });
+    // Insufficient life for War Room: must not tap lands or lose life.
+    const g2 = mk(4);
+    const wr = put(g2, 0, 'War Room');
+    for (let i = 0; i < 3; i++) put(g2, 0, 'Plains');
+    g2.players[0].ci = ['W', 'U']; g2.players[0].life = 1;
+    runGen(g2.activate(0, wr, wr.def.abilities[0]));
+    check('v4: War Room with insufficient life spends no mana and loses no life',
+      !wr.tapped && g2.mine(0, o => o.tapped).length === 0 && g2.players[0].life === 1 && g2.stack.length === 0,
+      { wrTapped: wr.tapped, tapped: g2.mine(0, o => o.tapped).length, life: g2.players[0].life });
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

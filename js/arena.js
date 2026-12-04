@@ -200,7 +200,13 @@
       g.say(`${g.players[c.controller].name} creates a token copy of ${card.name}.`, 'token');
       for (const o of old) g.exile(o);
     }, ai: (g, s, pid) => (g.players.some(p => p.gy.some(x => crC(x) && x.movedTurn === g.turnNo)) ? 6 : 0) }] },
-    'Arbiter of Woe': { spell: { addCost: { can: (g, card, pid) => g.creatures(pid).length > 0, *fn(g, c) { const pick = yield* g.sacChoose(c.controller, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.'); return pick.length > 0; } } }, triggers: [etb(function* (g, c) { for (const q of g.opps(c.controller)) { yield* g.discard(q, 1); g.lose(q, 2); } g.draw(c.controller); g.gain(c.controller, 2); })] },
+    'Arbiter of Woe': { spell: { addCost: {
+      can: (g, card, pid, cost, ctx) => g.cfg.v >= 4 ? g.canPayWithChoice(pid, cost || g.spellCost(pid, card, {}), ctx || g.payCtx(card), g.creatures(pid), 1) : g.creatures(pid).length > 0,
+      *fn(g, c) {
+        if (g.cfg.v >= 4) return yield* g.planSacCost(c, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.');
+        const pick = yield* g.sacChoose(c.controller, o => isC(g, o), 1, 'Sacrifice a creature to cast Arbiter of Woe.'); return pick.length > 0;
+      }
+    } }, triggers: [etb(function* (g, c) { for (const q of g.opps(c.controller)) { yield* g.discard(q, 1); g.lose(q, 2); } g.draw(c.controller); g.gain(c.controller, 2); })] },
     'Arcanis the Omnipotent': { abilities: [{ tap: true, text: 'Draw three cards', *run(g, c) { g.draw(c.controller, 3); }, ai: () => 7 }, { mana: '{2}{U}{U}', text: 'Return Arcanis to hand', *run(g, c) { g.bounce(c.src); }, ai: () => 0 }] },
     'Billowing Shriekmass': { statics: [{ f: self, cond: (g, s) => threshold(g, s.controller), pt: [2, 1] }], triggers: [etb(function* (g, c) { yield* g.mill(c.controller, 3); })] },
     'Brineborn Cutthroat': { triggers: [onCast(() => true, function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { when: (g, s, e) => e.player === s.controller && g.active !== s.controller })] },
@@ -359,12 +365,15 @@
     'Wardens of the Cycle': { triggers: [endStep(function* (g, c) { const pid = c.controller; const a = yield* g.choose(pid, 'Wardens of the Cycle: choose one.', [{ label: 'Gain 2 life' }, { label: 'Draw a card and lose 1 life' }], 1, 1, { force: true, ai: g.players[pid].life > 8 ? 'second' : 'first' }); if (a[0] === 1) { g.draw(pid); g.lose(pid, 1); } else g.gain(pid, 2); }, { ifNow: morbid, intervening: true })] },
     'Undying Malice': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (o) o.onDie = { turn: g.turnNo, pid: c.controller, text: 'Undying Malice', *run(gg, x) { if (x.zone === 'gy') yield* gg.enterBF(x, x.owner, { tapped: true, counters: 1 }); } }; } } },
     'Eaten Alive': { spell: { targets: [{ text: 'Exile target creature.', f: isC, ai: 'bad' }], addCost: {
-      can: (g, card, pid) => g.creatures(pid).length > 0 || canPayEatenAlive(g, card, pid),
+      can: (g, card, pid, cost, ctx) => (g.cfg.v >= 4 ? g.canPayWithChoice(pid, cost || g.spellCost(pid, card, {}), ctx || g.payCtx(card), g.creatures(pid), 1) : g.creatures(pid).length > 0) || canPayEatenAlive(g, card, pid),
       *fn(g, c) {
-        const pid = c.controller, canSac = g.creatures(pid).length > 0, canPay = canPayEatenAlive(g, c.src, pid);
+        const pid = c.controller, canSac = g.cfg.v >= 4 ? g.canPayWithChoice(pid, g.spellCost(pid, c.src, c), g.payCtx(c.src, { exclude: c._exclude }), g.creatures(pid), 1) : g.creatures(pid).length > 0, canPay = canPayEatenAlive(g, c.src, pid);
         const opts = [...(canSac ? [{ label: 'Sacrifice a creature' }] : []), ...(canPay ? [{ label: 'Pay {3}{B}' }] : [])]; if (!opts.length) return false;
         const a = opts.length > 1 ? yield* g.choose(pid, 'Eaten Alive: extra cost.', opts, 1, 1, { force: true, ai: 'first' }) : [0];
-        if (opts[a[0] || 0].label.startsWith('Sacrifice')) { const pick = yield* g.sacChoose(pid, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.'); return pick.length > 0; }
+        if (opts[a[0] || 0].label.startsWith('Sacrifice')) {
+          if (g.cfg.v >= 4) return yield* g.planSacCost(c, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.');
+          const pick = yield* g.sacChoose(pid, o => isC(g, o), 1, 'Sacrifice a creature to cast Eaten Alive.'); return pick.length > 0;
+        }
         c.alt = eatenAliveMana;
         return true;
       } }, *run(g, c) { if (c.t[0]) g.exile(c.t[0]); } } },
