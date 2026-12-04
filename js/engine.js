@@ -99,7 +99,7 @@
       const roll = mulberry(this.seed); this.rand = () => { this.commitSeq++; return roll(); };
       this.nid = 0; this.objs = new Map(); this.bf = []; this.stack = []; this.pending = []; this.temps = [];
       this.logs = []; this.notices = []; this.turnNo = 0; this.active = 0; this.phase = 'untap'; this.combat = null;
-      this.over = null; this.ver = 0; this._calcVer = -1; this.monarch = null; this.extraCombats = 0; this.preventCombat = null; this.batchQ = null;
+      this.over = null; this.ver = 0; this._calcVer = -1; this.monarch = null; this.extraCombats = 0; this.preventCombat = null; this.batchQ = null; this.batchSnap = null;
       this.players = cfg.seats.map((s, i) => this.makePlayer(s, i));
       this.events = []; // short-lived list for the UI (animations)
       if (cfg.setup) cfg.setup(this); // scenario tests only: never present in a saved game
@@ -216,7 +216,7 @@
     hasPower4(pid) { return this.creatures(pid).some(o => this.pow(o) >= 4); }
     controlsCommander(pid) { return this.bf.some(o => o.controller === pid && o.commander && o.owner === pid); }
     controlsSubLand(pid, sub) { return this.count(pid, o => this.hasSub(o, sub)); }
-    snapshot(o) { const v = this.v(o); return { id: o.id, name: o.name, p: v.p, t: v.t, types: v.types, subs: v.subs, colors: v.colors, kw: v.kw, cmc: v.cmc, controller: o.controller, owner: o.owner, token: o.token, commander: o.commander, counters: { ...o.counters }, attachedTo: o.attachedTo, hasCounters: Object.values(o.counters).some(n => n > 0) }; }
+    snapshot(o) { const v = this.v(o); return { id: o.id, name: o.name, p: v.p, t: v.t, types: v.types, subs: v.subs, colors: v.colors, kw: v.kw, cmc: v.cmc, controller: o.controller, owner: o.owner, token: o.token, commander: o.commander, counters: { ...o.counters }, attachedTo: o.attachedTo, chosen: o.chosen ?? null, lost: !!o._lost, copyDef: o.copyDef || null, hasCounters: Object.values(o.counters).some(n => n > 0) }; }
     lkSub(l, s) { return l.subs.has(s) || l.kw.has('Changeling'); }
 
     // ---- zones ----
@@ -238,7 +238,9 @@
       const from = o.zone;
       let lki = null;
       if (from === 'bf') {
-        lki = this.snapshot(o); o.lastLki = lki;
+        if (this.cfg.v >= 4 && this.batchQ && !this.batchSnap) this.batchSnap = new Map(this.bf.map(x => [x.id, this.snapshot(x)]));
+        lki = (this.batchSnap && this.batchSnap.get(o.id)) || this.snapshot(o); o.lastLki = lki;
+        if (this.batchSnap && !this.batchSnap.has(o.id)) this.batchSnap.set(o.id, lki);
         this.temps.forEach(t => { const i = t.ids.indexOf(o.id); if (i >= 0) t.ids.splice(i, 1); });
         if (this.combat) this.removeFromCombat(o);
         if (o.linkExile && !(this.adef(o).keepLink)) this.pendingReturn(o);
@@ -276,10 +278,11 @@
     }
     batch(fn) {
       if (this.batchQ) { fn(); return; }
-      this.batchQ = []; this.batchLeft = [];
+      this.batchQ = []; this.batchLeft = []; this.batchSnap = null;
       try { fn(); } finally {
-        const q = this.batchQ; const left = this.batchLeft; this.batchQ = null; this.batchLeft = null;
-        for (const [n, e] of q) { e.together = left; this.emit(n, e); }
+        const q = this.batchQ; const left = this.batchLeft; const snap = this.batchSnap;
+        this.batchQ = null; this.batchLeft = null; this.batchSnap = null;
+        for (const [n, e] of q) { e.together = left; if (snap) e.togetherSnap = snap; this.emit(n, e); }
       }
     }
     emit(name, ev) {
@@ -293,15 +296,27 @@
           this.pending.push({ trig: t, src: s, ev, controller: inGy ? s.owner : (s.zone === 'bf' ? s.controller : s.controller) });
         }
       };
-      for (const s of this.bf.slice()) check(s, false);
-      if (name === 'ltb' || name === 'dies') {
+      const ltbEv = name === 'ltb' || name === 'dies' || (this.cfg.v >= 4 && name === 'toGy');
+      for (const s of this.bf.slice()) {
+        if (this.cfg.v >= 4 && ltbEv && ev.togetherSnap && ev.togetherSnap.has(s.id)) this.leftCheck(s, ev, check);
+        else check(s, false);
+      }
+      if (ltbEv) {
         const seen = new Set(this.bf);
         for (const s of (ev.together || [ev.obj])) if (!seen.has(s)) { seen.add(s); this.leftCheck(s, ev, check); }
       }
       if (name === 'etb') for (const p of this.players) for (const c of p.gy) if (c.def.gyTrig) check(c, true);
     }
     leftCheck(s, ev, check) {
-      // Leaves-the-battlefield triggers look back in time, using what the permanent was.
+      // Leaves-the-battlefield triggers look back in time, using what the permanent was (CR 603.10a).
+      if (this.cfg.v >= 4) {
+        const lki = (ev.togetherSnap && ev.togetherSnap.get(s.id)) || (s === ev.obj ? ev.lki : s.lastLki);
+        if (!lki) return;
+        const prev = { _lost: s._lost, copyDef: s.copyDef, attachedTo: s.attachedTo, chosen: s.chosen, controller: s.controller };
+        s._lost = lki.lost; s.copyDef = lki.copyDef; s.attachedTo = lki.attachedTo; s.chosen = lki.chosen; s.controller = lki.controller;
+        try { check(s, false); } finally { Object.assign(s, prev); }
+        return;
+      }
       const prev = s._lost; s._lost = false;
       check(s, false);
       s._lost = prev;

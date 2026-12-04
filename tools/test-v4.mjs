@@ -143,5 +143,73 @@ for (const v of [3, 4]) {
   check(`v${v}: after A leaves, priority starts at B and never asks A`, firstAfterOut === 1 && !askedDead && g.active === 1, { firstAfterOut, askedDead, active: g.active, sawEnd });
   if (v >= 4) check('v4: remaining steps keep eot/damage until cleanup, no active actions for A or B', g.players[0].drewThisTurn === 0 && !g.players[0].drewFromEmpty && sawEnd && !bHadLandT1 && keptEotInMain && bear.damage === 0 && g.temps.length === 0, { drew: g.players[0].drewThisTurn, sawEnd, bHadLandT1, keptEotInMain, dmg: bear.damage, temps: g.temps.length });
 }
+// Leaves-the-battlefield triggers use pre-move last-known-information snapshots (CR 603.10a).
+{
+  const drain = g => {
+    const run = it => { let r = it.next(); for (let n = 0; !r.done && n < 40; n++) r = it.next(r.value.kind === 'choose' ? [0] : -1); };
+    run(g.settle());
+    for (let n = 0; g.stack.length && n < 20; n++) { run(g.resolveTop()); run(g.settle()); }
+  };
+  const attach = (g, pid, name, tgt) => { const a = put(g, pid, name); g.attach(a, tgt); g.pending = []; return a; };
+  // 1. Midnight Reaper under Kenrith's Transformation: no draw/damage in v4, still triggers in v3.
+  for (const v of [3, 4]) {
+    const g = mk(v); const r = put(g, 0, 'Midnight Reaper'); attach(g, 1, "Kenrith's Transformation", r);
+    g.destroy(r); drain(g);
+    check(`v${v}: Elk'd Midnight Reaper ${v >= 4 ? 'does not trigger' : 'still triggers'} on own death`, g.players[0].life === (v >= 4 ? 40 : 39) && g.players[0].hand.length === (v >= 4 ? 0 : 1), { life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+  // 2. Normal Midnight Reaper still triggers for itself in v4.
+  {
+    const g = mk(4); const r = put(g, 0, 'Midnight Reaper');
+    g.destroy(r); drain(g);
+    check('v4: normal Midnight Reaper triggers on own death', g.players[0].life === 39 && g.players[0].hand.length === 1, { life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+  // 3. Simultaneous deaths in one batch: each permanent uses its own pre-batch snapshot (even when the Aura leaves first).
+  {
+    const g = mk(4); const k = put(g, 1, "Kenrith's Transformation"); const elkReaper = put(g, 0, 'Midnight Reaper'); const liveReaper = put(g, 0, 'Midnight Reaper');
+    g.attach(k, elkReaper); g.pending = [];
+    g.destroyAll(o => g.isCreature(o) || g.isT(o, 'Enchantment')); drain(g);
+    check('v4: batch uses per-object snapshots (live Reaper triggers twice, Elk Reaper zero)', g.players[0].life === 38 && g.players[0].hand.length === 2, { life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+  // 4. Cursed Mirror copying Midnight Reaper uses copied triggers on death (and loses them if Elk'd).
+  for (const v of [3, 4]) {
+    const g = mk(v); const r = put(g, 1, 'Midnight Reaper'); const cm = put(g, 0, 'Cursed Mirror');
+    cm.copyDef = r.def; cm.copyTemp = true; g.touch();
+    g.destroy(cm); drain(g);
+    check(`v${v}: Cursed Mirror copy of Midnight Reaper ${v >= 4 ? 'triggers' : 'misses'} on death`, g.players[0].life === (v >= 4 ? 39 : 40) && g.players[0].hand.length === (v >= 4 ? 1 : 0), { life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+  {
+    const g = mk(4); const r = put(g, 1, 'Midnight Reaper'); const cm = put(g, 0, 'Cursed Mirror');
+    cm.copyDef = r.def; cm.copyTemp = true; g.touch();
+    attach(g, 1, "Kenrith's Transformation", cm);
+    g.destroy(cm); drain(g);
+    check("v4: Elk'd Cursed Mirror copy does not trigger on death", g.players[0].life === 40 && g.players[0].hand.length === 0, { life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+  // 5. Angelic Destiny + enchanted creature destroyed simultaneously: returns to hand in v4, stays in gy in v3.
+  for (const v of [3, 4]) {
+    const g = mk(v); const angel = put(g, 0, 'Dazzling Angel'); const ad = attach(g, 0, 'Angelic Destiny', angel);
+    g.destroyAll(o => g.isCreature(o) || g.isT(o, 'Enchantment')); drain(g);
+    check(`v${v}: simultaneous wipe ${v >= 4 ? 'returns' : 'leaves'} Angelic Destiny`, ad.zone === (v >= 4 ? 'hand' : 'gy'), ad.zone);
+  }
+  // 6. Outpost Siege (Dragons) + creature wiped simultaneously: triggers in v4, misses in v3.
+  for (const v of [3, 4]) {
+    const g = mk(v); const os = put(g, 0, 'Outpost Siege'); os.chosen = 'Dragons'; put(g, 0, 'Dazzling Angel');
+    g.destroyAll(o => g.isCreature(o) || g.isT(o, 'Enchantment'));
+    check(`v${v}: Outpost Siege Dragons ${v >= 4 ? 'triggers' : 'misses'} on simultaneous wipe`, g.pending.length === (v >= 4 ? 1 : 0), g.pending.length);
+  }
+  // 7. toGy LTB trigger (Long Feng) sees simultaneous graveyard move in v4.
+  {
+    const g = mk(4); const lf = put(g, 0, 'Long Feng, Grand Secretariat'); put(g, 0, 'Dazzling Angel');
+    const survivor = put(g, 0, 'Dazzling Angel'); g.grant(survivor, ['Indestructible']);
+    g.destroyAll(o => g.isCreature(o)); drain(g);
+    check('v4: Long Feng toGy trigger fires on simultaneous death', lf.zone === 'gy' && (survivor.counters['+1/+1'] || 0) === 1, survivor.counters);
+  }
+  // 8. Surviving permanent whose Kenrith's Transformation leaves in the same batch still had lost abilities for that batch.
+  {
+    const g = mk(4); const k = put(g, 1, "Kenrith's Transformation"); const r = put(g, 0, 'Midnight Reaper');
+    g.attach(k, r); g.grant(r, ['Indestructible']); put(g, 0, 'Dazzling Angel'); g.pending = [];
+    g.destroyAll(o => g.isCreature(o) || g.isT(o, 'Enchantment')); drain(g);
+    check("v4: surviving Elk'd Reaper does not trigger when its Transformation and ally die together", r.zone === 'bf' && k.zone === 'gy' && g.players[0].life === 40 && g.players[0].hand.length === 0, { zone: r.zone, life: g.players[0].life, hand: g.players[0].hand.length });
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
