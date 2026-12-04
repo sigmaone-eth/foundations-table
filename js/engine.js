@@ -747,7 +747,7 @@
           if (monument && make === 'C' || (monument && /^C+$/.test(make))) units.push(['C']);
           const isLand = this.isT(o, 'Land');
           const rank = (isLand ? (this.v(o).supers.has('Basic') ? 1 : 2) : this.isCreature(o) ? 5 : 3) + (units[0].length > 1 ? 0.5 : 0) + (picked.sac ? 6 : 0) + (picked.only ? -0.2 : 0);
-          out.push({ o, units, rank, sac: !!picked.sac, restricted: !!picked.only, m: picked, net: picked.net });
+          out.push({ o, units, rank, sac: !!picked.sac, restricted: !!picked.only, m: picked, net: picked.net, anyTwo: !!(this.cfg.v >= 4 && picked.anyTwo) });
           continue;
         }
         if ((ctx.improvise && this.isT(o, 'Artifact')) || (ctx.waterbend && (this.isT(o, 'Artifact') || this.isCreature(o)))) out.push({ o, units: [['*imp']], rank: 7, improv: true });
@@ -774,14 +774,18 @@
             let s = sources.find(x => x.used && x.left.some(u => u.includes(col)));
             if (!s) s = sources.find(x => !x.used && !x.improv && x.left.some(u => u.includes(col)));
             if (!s) return false;
-            s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1); n--;
+            s.used = true; s.left.splice(s.left.findIndex(u => u.includes(col)), 1);
+            if (s.anyTwo) s.left = s.left.map(() => [col]);
+            n--;
           }
         }
         for (const pair of hybrids) {
           const fits = x => x.left.some(u => u.some(k => pair.includes(k)));
           const s = sources.find(x => x.used && fits(x)) || sources.find(x => !x.used && !x.improv && fits(x));
           if (!s) return false;
-          s.used = true; s.left.splice(s.left.findIndex(u => u.some(k => pair.includes(k))), 1);
+          const j = s.left.findIndex(u => u.some(k => pair.includes(k))), col = s.left[j].find(k => pair.includes(k));
+          s.used = true; s.left.splice(j, 1);
+          if (s.anyTwo) s.left = s.left.map(() => [col]);
         }
         return true;
       };
@@ -798,9 +802,15 @@
           for (const s of [...sources.filter(x => x.used), ...sources.filter(x => !x.used && !x.improv)]) {
             const j = s.left.findIndex(u => u.some(k => pips[i].includes(k)));
             if (j < 0) continue;
-            const was = s.used, u = s.left.splice(j, 1)[0]; s.used = true;
-            if (dfs(i + 1)) return true;
-            s.left.splice(j, 0, u); s.used = was;
+            const was = s.used, prev = s.left;
+            const cols = s.anyTwo ? prev[j].filter(k => pips[i].includes(k)) : [null];
+            for (const col of cols) {
+              const next = prev.slice(); next.splice(j, 1);
+              s.left = s.anyTwo ? next.map(() => [col]) : next;
+              s.used = true;
+              if (dfs(i + 1)) return true;
+            }
+            s.left = prev; s.used = was;
           }
           return false;
         };
@@ -838,7 +848,7 @@
       // Group identical mana profiles so many copies (e.g. Treasures) don't explode combinations.
       const groups = [], idx = new Map();
       for (const o of manaCands) {
-        const s = byObj.get(o), key = s.units.map(u => u.join('/')).join('+') + (s.improv ? '|i' : '');
+        const s = byObj.get(o), key = s.units.map(u => u.join('/')).join('+') + (s.improv ? '|i' : '') + (s.anyTwo ? '|2' : '');
         let g = idx.get(key); if (g === undefined) { g = groups.length; idx.set(key, g); groups.push([]); }
         groups[g].push(o);
       }
@@ -917,7 +927,10 @@
         s.o.tapped = true; this.fx('tap', { id: s.o.id }); this.emit('tapped', { obj: s.o });
         if (s.sac) this.sacrifice(s.o);
         if (s.m && s.m.onSpend && ctx.card) s.m.onSpend(this, ctx.card);
-        if (!s.restricted) for (const u of s.left) { const col = u[0]; if (col !== '*imp') p.pool[col] = (p.pool[col] || 0) + 1; }
+        if (!s.restricted && s.left.length) {
+          const chosen = s.anyTwo ? this.floatColor(pid, s.left[0]) : null;
+          for (const u of s.left) { const col = chosen || u[0]; if (col !== '*imp') p.pool[col] = (p.pool[col] || 0) + 1; }
+        }
       }
       this.touch();
       return true;
@@ -929,8 +942,24 @@
       for (const k of ['C', 'W', 'U', 'B', 'R', 'G']) { const u = Math.min(pool[k], need.g); pool[k] -= u; need.g -= u; }
       return need;
     }
+    // Picks a single color for an anyTwo source that keeps cost payable (when cost is given).
+    anyTwoColor(pid, src, cost, ctx) {
+      const u = src.units[0], pref = this.floatColor(pid, u, cost);
+      if (!cost) return pref;
+      const p = this.players[pid], pool = p.pool, was = src.o.tapped;
+      const order = [pref, ...u.filter(k => k !== pref && k !== '*imp')];
+      let hit = null;
+      src.o.tapped = true;
+      for (const k of order) {
+        p.pool = { ...pool }; p.pool[k] = (p.pool[k] || 0) + src.units.length;
+        if (this.canPay(pid, cost, ctx)) { hit = k; break; }
+      }
+      p.pool = pool; src.o.tapped = was;
+      return hit;
+    }
     // Would tapping this source now still leave the cost payable? A land can make a color only for some spells.
     stillPayable(pid, cost, ctx, src) {
+      if (src.anyTwo) return this.anyTwoColor(pid, src, cost, ctx) !== null;
       const p = this.players[pid], pool = p.pool;
       p.pool = { ...pool }; src.o.tapped = true;
       for (const u of src.units) p.pool[this.floatColor(pid, u, cost)]++;
@@ -974,16 +1003,18 @@
         const a = yield { kind: 'pay', player: pid, prompt: `Pay ${costStr(need)}: tap your mana sources.`, cost: need, sources };
         const o = sources.includes(a) ? this.obj(a) : null;
         if (!o) break;
-        this.float(pid, o, cost);
+        this.float(pid, o, cost, ctx);
       }
       return this.pay(pid, cost, ctx);
     }
-    float(pid, o, cost) {
+    float(pid, o, cost, ctx) {
       const m = this.manaSources(pid).find(s => s.o === o);
       if (!m || m.restricted) return;
+      const anyCol = m.anyTwo ? (this.anyTwoColor(pid, m, cost, ctx) || this.floatColor(pid, m.units[0], cost)) : null;
       o.tapped = true; this.fx('tap', { id: o.id });
       if (m.sac) this.sacrifice(o);
-      for (const u of m.units) this.players[pid].pool[this.floatColor(pid, u, cost)]++;
+      if (anyCol) this.players[pid].pool[anyCol] += m.units.length;
+      else for (const u of m.units) this.players[pid].pool[this.floatColor(pid, u, cost)]++;
       this.touch();
     }
     // Which color a source that can make several makes when tapped by hand.

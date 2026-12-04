@@ -784,5 +784,75 @@ for (const v of [3, 4]) {
       { wrTapped: wr.tapped, tapped: g2.mine(0, o => o.tapped).length, life: g2.players[0].life });
   }
 }
+// Ilysian Caryatid (Opus F15): two mana of any one color in v4; v3 keeps two independent colors.
+{
+  const setup = v => {
+    const g = mk(v);
+    const big = put(g, 0, 'Savannah Lions'); big.counters['+1/+1'] = 2;
+    const dork = put(g, 0, 'Ilysian Caryatid');
+    return { g, dork };
+  };
+  for (const v of [3, 4]) {
+    const { g } = setup(v);
+    const gg = g.canPay(0, MTG.parseCost('{G}{G}'));
+    const oneG = g.canPay(0, MTG.parseCost('{1}{G}'));
+    const wu = g.canPay(0, MTG.parseCost('{W}{U}'));
+    const hybOk = g.canPay(0, MTG.parseCost('{W/U}{U/B}'));
+    const hybNo = g.canPay(0, MTG.parseCost('{W/R}{U/B}'));
+    if (v >= 4) {
+      check('v4: Caryatid (power 4+) pays {G}{G} and {1}{G} but not {W}{U}', gg && oneG && !wu, { gg, oneG, wu });
+      check('v4: Caryatid (power 4+) pays overlapping hybrids {W/U}{U/B} via search but not disjoint {W/R}{U/B}', hybOk && !hybNo, { hybOk, hybNo });
+    } else {
+      check('v3: Caryatid (power 4+) still pays {W}{U} (old independent-color behaviour)', gg && oneG && wu, { gg, oneG, wu });
+    }
+  }
+  // Backtracking search + dual land: Caryatid + Tranquil Cove pays {W}{W}{U} (Caryatid for {W}{W}, Cove for {U}).
+  {
+    const { g } = setup(4);
+    put(g, 0, 'Tranquil Cove');
+    check('v4: Caryatid + Tranquil Cove pays {W}{W}{U} via backtracking search', g.canPay(0, MTG.parseCost('{W}{W}{U}')));
+  }
+  // Leftover mana in pay(): paying {G} with Caryatid alone floats {G} (same color) in v4; v3 keeps {W}.
+  for (const v of [3, 4]) {
+    const { g } = setup(v);
+    const ok = g.pay(0, MTG.parseCost('{G}'));
+    check(`v${v}: paying {G} with Caryatid floats ${v >= 4 ? '{G}' : '{W}'}`,
+      ok && (v >= 4 ? g.players[0].pool.G === 1 && g.players[0].pool.W === 0 : g.players[0].pool.W === 1),
+      g.players[0].pool);
+  }
+  // Hand-tapping (float): gives two of the same color both without a cost and with a two-color cost.
+  {
+    const { g, dork } = setup(4); g.players[0].ci = [];
+    hand(g, 0, 'Ilysian Caryatid'); // green card in hand
+    g.float(0, dork);
+    const vals = Object.values(g.players[0].pool).filter(n => n > 0);
+    check('v4: hand-tapping Caryatid gives two of the same color (green for a green hand)',
+      g.players[0].pool.G === 2 && vals.length === 1, g.players[0].pool);
+    const { g: g2, dork: d2 } = setup(4); g2.players[0].ci = [];
+    g2.float(0, d2, MTG.parseCost('{W}{U}'));
+    const vals2 = Object.values(g2.players[0].pool).filter(n => n > 0);
+    check('v4: floating Caryatid against {W}{U} still gives two of one color, not {W}{U}',
+      vals2.length === 1 && vals2[0] === 2, g2.players[0].pool);
+  }
+  // Full Control (stillPayable + payPrompted): Caryatid alone is not stillPayable for {W}{U}; with Plains it picks {U}{U}.
+  {
+    const { g, dork } = setup(4);
+    const src = g.manaSources(0).find(s => s.o === dork);
+    check('v4: stillPayable rejects Caryatid alone for {W}{U}', !g.stillPayable(0, MTG.parseCost('{W}{U}'), {}, src));
+    const plains = put(g, 0, 'Plains');
+    check('v4: stillPayable accepts Caryatid + Plains for {W}{U}', g.stillPayable(0, MTG.parseCost('{W}{U}'), {}, src));
+    g.players[0].manualPay = true;
+    const it = g.payPrompted(0, MTG.parseCost('{W}{U}'), {});
+    let r = it.next(), firstPool = null;
+    if (!r.done && r.value.kind === 'pay' && r.value.sources.includes(dork.id)) {
+      r = it.next(dork.id);
+      firstPool = { ...g.players[0].pool };
+    }
+    while (!r.done) r = it.next(null);
+    check('v4: Full Control tapping Caryatid first for {W}{U} with Plains floats {U}{U} and finishes paying',
+      r.value === true && firstPool && firstPool.U === 2 && firstPool.W === 0 && dork.tapped && plains.tapped && g.players[0].pool.U === 1,
+      { paid: r.value, firstPool, finalPool: g.players[0].pool, tapped: [dork.tapped, plains.tapped] });
+  }
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
