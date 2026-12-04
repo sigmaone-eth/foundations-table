@@ -167,9 +167,12 @@ button.ztile:hover { border-color: var(--ink-2); }
 .handzone { position: absolute; left: 0; right: 0; bottom: 0; height: var(--peek); z-index: 30; padding-right: 490px; padding-left: 90px; display: flex; justify-content: center; pointer-events: none; }
 .handzone > * { pointer-events: auto; }
 .hand { display: flex; justify-content: center; align-items: flex-start; min-width: 0; }
-.hand .card { width: var(--hw); margin-left: calc(var(--overlap, 0px) * -1); transform-origin: bottom center; transform: translateY(var(--fy, 0)) rotate(var(--fr, 0deg)); transition: transform .16s cubic-bezier(.2, .9, .3, 1), box-shadow .15s; }
-.hand .card:first-child { margin-left: 0; }
-.hand .card:hover, .hand .card:focus-visible, .hand .card.raised { transform: translateX(var(--nudge, 0px)) translateY(calc(var(--hw) * -0.87)) scale(var(--handzoom, 2.4)); z-index: 40; }
+.hslot { position: relative; flex: none; width: var(--hw); aspect-ratio: 488 / 680; margin-left: calc(var(--overlap, 0px) * -1); }
+.hslot:first-child { margin-left: 0; }
+.hslot:hover, .hslot:focus-within, .hslot:has(.raised) { z-index: 40; }
+.hand .card { width: 100%; transform-origin: bottom center; transform: translateY(var(--fy, 0)) rotate(var(--fr, 0deg)); transition: transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .15s; }
+@media (hover: hover) { .hslot:hover .card { transform: translateX(var(--nudge, 0px)) translateY(calc(var(--hw) * -0.87)) scale(var(--handzoom, 2.4)); } }
+.hslot:focus-within .card, .hand .card.raised { transform: translateX(var(--nudge, 0px)) translateY(calc(var(--hw) * -0.87)) scale(var(--handzoom, 2.4)); }
 @media (max-width: 900px) { .hand { --handzoom: 1.9; } }
 .phys { display: flex; gap: 16px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; align-self: center; }
 .phys .cnt { font: 700 26px var(--num); line-height: 1; }
@@ -183,7 +186,7 @@ button.ztile:hover { border-color: var(--ink-2); }
 /* ---------- Cards ---------- */
 .card { position: relative; width: var(--cw); aspect-ratio: 488 / 680; border-radius: 6px; background: #000; flex: none; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 .card > img { width: 100%; height: 100%; border-radius: inherit; display: block; pointer-events: none; }
-.card.bf { aspect-ratio: 16 / 9; border: 2px solid var(--frame, var(--C)); transform: translateY(var(--lift, 0)) rotate(var(--rot, 0deg)); transition: transform .2s cubic-bezier(.3, 1.3, .6, 1), box-shadow .15s, filter .15s; }
+.card.bf { aspect-ratio: 16 / 9; border: 2px solid var(--frame, var(--C)); transform: translate(var(--bx, 0px), calc(var(--lift, 0px) + var(--by, 0px))) rotate(var(--rot, 0deg)); transition: transform .22s cubic-bezier(.22, 1, .36, 1), box-shadow .15s, filter .15s; }
 .art { position: absolute; inset: 0; overflow: hidden; border-radius: 4px; }
 .art img { position: absolute; width: 116%; max-width: none; left: -8%; top: -44%; pointer-events: none; }
 .nm { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 3px 1px; font: 600 clamp(9.5px, calc(var(--cw) * .115), 14px) / 1.05 var(--num); color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, .88) 60%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
@@ -412,7 +415,7 @@ button.ztile:hover { border-color: var(--ink-2); }
 .flipper { position: relative; transform-style: preserve-3d; }
 .spot img { width: 100%; border-radius: 12px; box-shadow: 0 14px 50px #000; display: block; backface-visibility: hidden; }
 .flipper .bk { position: absolute; inset: 0; border-radius: 12px; transform: rotateY(180deg); backface-visibility: hidden; background: repeating-linear-gradient(45deg, #3b2a1d 0 8px, #2e2015 8px 16px); border: 3px solid #1a120b; }
-.flyer { position: fixed; z-index: 55; pointer-events: none; border-radius: 6px; box-shadow: 0 8px 26px #000; }
+.flyer { position: fixed; z-index: 55; pointer-events: none; border-radius: 6px; box-shadow: 0 8px 26px #000; display: block; aspect-ratio: 488 / 680; }
 .card.veiled { visibility: hidden; }
 .avatar.thinking .face { animation: think .9s ease-in-out infinite; }
 .avatar.thinking::after { content: "…"; position: absolute; top: -6px; right: -6px; width: 24px; height: 18px; border-radius: 9px; background: #10131b; border: 1px solid var(--line); color: #fff; font: 700 14px/10px var(--num); text-align: center; }
@@ -441,7 +444,7 @@ button.ztile:hover { border-color: var(--ink-2); }
 .adj { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; overflow: auto; }
 .adj .ctl { display: flex; gap: 4px; align-items: center; }
 .adj .ctl b { min-width: 34px; text-align: center; font: 700 18px var(--num); font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .card, .hand .card { transition: none; } .float, .card.dmg-flash, .avatar.thinking .face, .avatar.hit .orb, .avatar.heal .orb, .cmdpill.hot, .banner, .summary { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .card, .card.bf, .hand .card { transition: none; } .vanish, .float, .card.dmg-flash, .avatar.thinking .face, .avatar.hit .orb, .avatar.heal .orb, .cmdpill.hot, .banner, .summary { animation: none; } }
 /* Black is near-black: dots and pips get a light ring so they show on the dark table, and a black deck's borders, glows and text use silver. */
 .mana, .mupip { box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
 .mB { color: #eceaf2; }

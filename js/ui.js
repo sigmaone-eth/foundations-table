@@ -507,7 +507,7 @@
       ? { deck, kind: watch ? 'ai' : 'human', physical: S.mode === 'physical', name: names[0] }
       : { deck, kind: 'ai', name: names[i] })) };
   }
-  const G = { g: null, it: null, dec: null, answers: [], speed: 1, paused: false, fc: null, passMode: null, passTurn: 0, ctl: { ...MTG_POLICY.defaults(), ...(store.get('ft-control') || {}) }, logOpen: false, picks: [], pending: null, seenFx: 0, seenNotice: 0, notices: [], timer: null, undo: [], actionStart: null, holdOnce: false, replay: false, spot: null, presenting: false, thinking: null, veil: null, stepOnce: false, lifeShown: [40, 40], lifeFlash: {}, lifeTimer: {}, cmdSeen: {}, cmdUntil: {}, aim: null, hoverSi: null };
+  const G = { g: null, it: null, dec: null, answers: [], speed: 1, paused: false, fc: null, passMode: null, passTurn: 0, ctl: { ...MTG_POLICY.defaults(), ...(store.get('ft-control') || {}) }, logOpen: false, picks: [], pending: null, seenFx: 0, seenNotice: 0, notices: [], timer: null, undo: [], actionStart: null, holdOnce: false, replay: false, spot: null, presenting: false, thinking: null, thinkThen: null, handOffIds: null, veil: null, stepOnce: false, lifeShown: [40, 40], lifeFlash: {}, lifeTimer: {}, cmdSeen: {}, cmdUntil: {}, aim: null, hoverSi: null };
   MTG_SOUND.configure(store.get('ft-sound'));
   const sfx = name => MTG_SOUND.play(name);
   const saveSound = s => store.set('ft-sound', MTG_SOUND.configure(s));
@@ -608,8 +608,8 @@
     return consumeFx(action);
   }
   function think(pid, then) {
-    G.presenting = true; G.thinking = pid; G.dec = null; render();
-    G.timer = setTimeout(() => { G.presenting = false; G.thinking = null; then(); }, MTG_ANIM.thinkMs(Math.random) / pace());
+    G.presenting = true; G.thinking = pid; G.thinkThen = then; G.dec = null; render();
+    G.timer = setTimeout(() => { G.presenting = false; G.thinking = null; G.thinkThen = null; then(); }, MTG_ANIM.thinkMs(Math.random) / pace());
   }
   // Moves engine effects to the screen. Returns true when a presentation started, and that presentation calls pump when it ends.
   const aiDecide = (g, d) => (g.cfg.lab ? MTG_LAB.decide(g, d) : AI.decide(g, d));
@@ -628,7 +628,7 @@
     G.presenting = true; G.dec = null;
     for (const b of beats) if (b.t === 'flip') b.from = sourceRect(b.id, b.pid);
     const top = $('#stackview .stackitem:last-child');
-    G.stackFrom = top ? top.getBoundingClientRect() : null;
+    G.stackFrom = top ? ($('img', top) || top).getBoundingClientRect() : null;
     G.veil = MTG_ANIM.veilFor(beats);
     render();
     collectNotices();
@@ -637,18 +637,30 @@
     return true;
   }
   function endShow() {
-    hideSpot(); clearGhosts();
+    hideSpot(); clearGhosts(true);
     G.presenting = false; G.veil = null;
     tickLife();
     pump();
   }
+  // Finishes the current presentation immediately so a human click or hotkey is never swallowed.
+  function finishShow() {
+    if (!G.presenting) return;
+    clearTimeout(G.timer);
+    if (G.thinking !== null && G.thinkThen) {
+      const fn = G.thinkThen;
+      G.thinkThen = null; G.thinking = null; G.presenting = false;
+      fn();
+      return;
+    }
+    endShow();
+  }
   function stopShow() {
     clearTimeout(G.timer); hideSpot(); clearGhosts(); hideTip();
     document.querySelectorAll('.vanish').forEach(x => x.remove());
-    Object.assign(G, { presenting: false, thinking: null, veil: null, stepOnce: false });
+    Object.assign(G, { presenting: false, thinking: null, thinkThen: null, handOffIds: null, veil: null, stepOnce: false });
   }
   function showBeat(b) {
-    const v = G.veil; clearGhosts();
+    const v = G.veil; clearGhosts(true);
     const ms = b.ms / pace();
     switch (b.t) {
       case 'flip': showSpot(b.id, b.from, ms); sfx(G.g.isT(G.g.obj(b.id), 'Land') ? 'land' : 'cast'); break;
@@ -656,10 +668,12 @@
       case 'hold': v.arrows = b.targets; renderLines(); break;
       case 'taps': b.ids.forEach(id => v.tap.delete(id)); sfx('tap'); render(); break;
       case 'stack': {
+        const spot = $('#spot'), from = spot ? ($('.flipper img', spot) || spot).getBoundingClientRect() : null;
+        hideSpot();
         v.arrows = null; v.stackHide = Math.max(0, v.stackHide - 1); render();
-        const item = $('#stackview .stackitem:last-child'), spot = $('#spot');
-        if (spot && item && ms > 0) { flyTo(spot, item.getBoundingClientRect(), ms); glideIn(item, ms); }
-        else hideSpot();
+        const item = $('#stackview .stackitem:last-child');
+        const src = item && item.dataset.src ? G.g.obj(+item.dataset.src) : null;
+        if (from && item && src && ms > 0) flyGhost(src, from, ($('img', item) || item).getBoundingClientRect(), ms, { hideEl: item, beat: true });
         break;
       }
       case 'land': case 'resolve': if (b.t === 'resolve') sfx('resolve'); resolveBeat(b, ms); break;
@@ -684,32 +698,34 @@
       if (e.type === 'resolve' || e.type === 'fizzle') sfx('resolve');
     }
   }
-  // Whatever leaves the battlefield fades from where it stood. Creatures that die dissolve.
+  // Permanents leaving the battlefield fly toward their graveyard, exile, command or library tile.
   function leaveGhosts(evs) {
     if (reducedMotion()) return;
-    const died = new Set(evs.filter(e => e.type === 'die').map(e => e.id));
+    const ms = Math.round(260 / Math.max(0.6, Math.min(2, pace())));
     for (const e of evs) {
       if (e.type !== 'leave' || e.to === 'hand') continue;
       const el = document.querySelector(`.field .card[data-group*=",${e.id},"]`); if (!el) continue;
-      const box = el.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
-      const c = el.cloneNode(true);
+      const box = el.getBoundingClientRect(); if (box.width <= 0 || box.height <= 0) continue;
+      const o = G.g.obj(e.id), to = o && zoneRect({ owner: o.owner, zone: e.to });
+      if (o && to) { flyGhost(o, box, to, ms, { fade: !!o.token }); continue; }
+      const w = el.offsetWidth, h = el.offsetHeight, c = el.cloneNode(true);
       c.removeAttribute('data-id'); c.removeAttribute('data-group'); c.classList.remove('playable', 'pickable', 'picked');
-      c.classList.add('vanish', died.has(e.id) ? 'dissolve' : 'fadeout');
+      c.classList.add('vanish', 'fadeout');
       Object.assign(c.style, { left: box.left + box.width / 2 - w / 2 + 'px', top: box.top + box.height / 2 - h / 2 + 'px', width: w + 'px', height: h + 'px' });
       c.style.setProperty('--cw', w + 'px');
       document.body.appendChild(c);
-      setTimeout(() => c.remove(), 700);
+      setTimeout(() => c.remove(), 400);
     }
   }
   // My own casts and discards travel from the hand to the stack or the graveyard.
   function playFlights(list) {
+    const ms = flipMs();
     for (const { e, from } of list) {
       const o = G.g.obj(e.id); if (!o) continue;
-      const item = e.type === 'cast' ? $('#stackview .stackitem:last-child') : null;
-      const to = item ? item.getBoundingClientRect() : zoneRect(o);
+      const item = e.type === 'cast' ? ($(`#stackview .stackitem[data-src="${e.id}"]`) || $('#stackview .stackitem:last-child')) : null;
+      const to = item ? ($('img', item) || item).getBoundingClientRect() : zoneRect(o);
       if (!to) continue;
-      flyGhost(o, from, to, 240);
-      if (item) glideIn(item, 240);
+      flyGhost(o, from, to, ms, { hideEl: item });
     }
   }
   function syncLife() { for (const id of Object.keys(G.lifeTimer)) clearInterval(G.lifeTimer[id]); Object.assign(G, { lifeTimer: {}, lifeFlash: {}, lifeShown: G.g.players.map(p => p.life) }); }
@@ -730,40 +746,66 @@
       }, 520 / steps);
     }
   }
-  // A spell leaves the stack for wherever it ended up.
+  // A spell or land leaves the spot/stack for its final slot, revealing the real card on the exact frame it lands.
   function resolveBeat(b, ms) {
     const o = G.g.obj(b.id), spot = $('#spot');
-    const land = zoneRect(o);
-    G.veil.hide.delete(b.id);
-    if (spot) { if (land) flyTo(spot, land, ms); else hideSpot(); }
-    else if (o && G.stackFrom && land) flyGhost(o, G.stackFrom, land, ms);
+    const from = spot ? ($('.flipper img', spot) || spot).getBoundingClientRect() : G.stackFrom;
+    hideSpot();
     G.stackFrom = null;
+    G.veil.hide.delete(b.id);
+    G.handOffIds = new Set([b.id]);
     render();
-    const el = o && document.querySelector(`.field .card[data-group*=",${o.id},"]`);
-    if (el) glideIn(el, ms);
+    G.handOffIds = null;
+    const el = o && o.zone === 'bf' ? document.querySelector(`.field .card[data-group*=",${o.id},"]`) : null;
+    const to = el ? el.getBoundingClientRect() : zoneRect(o);
+    if (!o || !from || !to) return;
+    // Keep existing multi-card stacks visible while the new card lands on them; hide a solo card until hand-off.
+    const hideEl = el && el.dataset.group === `,${o.id},` ? el : null;
+    flyGhost(o, from, to, ms, { hideEl, beat: true });
   }
   function sourceRect(id, pid) {
     const hud = G.g.multi ? '#hudP' + pid : pid === G.me ? '#hudM' : '#hudT';
-    const el = document.querySelector(`.board .card[data-id="${id}"]`) || document.querySelector(`${hud} .oppcards`) || document.querySelector(`${hud} .avatar`);
-    return el ? el.getBoundingClientRect() : null;
+    for (const sel of [`.board .card[data-id="${id}"]`, `${hud} .oppcards`, `${hud} .avatar`]) {
+      const el = document.querySelector(sel), r = el && el.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) return r;
+    }
+    return null;
   }
   function zoneRect(o) {
     if (!o) return null;
-    const el = o.zone === 'bf' ? document.querySelector(`.field .card[data-group*=",${o.id},"]`) : document.querySelector(`.ztile[data-pid="${o.owner}"][data-zone="${o.zone === 'exile' ? 'exile' : 'gy'}"]`);
-    return el ? el.getBoundingClientRect() : null;
+    const hud = G.g.multi ? '#hudP' + o.owner : o.owner === G.me ? '#hudM' : '#hudT';
+    const el = o.zone === 'bf' ? document.querySelector(`.field .card[data-group*=",${o.id},"]`)
+      : o.zone === 'command' ? document.querySelector(`${hud} .cmdz`)
+      : o.zone === 'lib' ? document.querySelector(`${hud} .ztile.lib`)
+      : document.querySelector(`.ztile[data-pid="${o.owner}"][data-zone="${o.zone === 'exile' ? 'exile' : 'gy'}"]`);
+    const r = el && el.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? r : null;
   }
-  const clearGhosts = () => document.querySelectorAll('.flyer').forEach(x => x.remove());
-  function motion(el, frames, ms, easing = 'cubic-bezier(.2,.8,.25,1)') { if (!reducedMotion() && ms > 0 && el.animate) el.animate(frames, { duration: ms, easing, fill: 'forwards' }); }
+  const EASE = 'cubic-bezier(.22,1,.36,1)';
+  const flipMs = () => Math.round(240 / Math.max(0.6, Math.min(2, pace())));
+  function clearGhosts(beatOnly) {
+    for (const x of document.querySelectorAll(beatOnly ? '.flyer[data-beat]' : '.flyer')) {
+      if (x._reveal) { x._reveal(); x._reveal = null; }
+      x.remove();
+    }
+  }
+  function motion(el, frames, ms, easing = EASE) { return (!reducedMotion() && ms > 0 && el && el.animate) ? el.animate(frames, { duration: ms, easing, fill: 'forwards' }) : null; }
   // The offset and scale that put el's box over target.
-  function fromTo(box, target) { return `translate(${target.left + target.width / 2 - box.left - box.width / 2}px, ${target.top + target.height / 2 - box.top - box.height / 2}px) scale(${target.width / box.width})`; }
-  function flyTo(el, target, ms) { motion(el, [{ transform: 'none', opacity: 1 }, { transform: fromTo(el.getBoundingClientRect(), target), opacity: 1 }], ms, 'cubic-bezier(.5,0,.2,1)'); }
-  function glideIn(el, ms) { if (!reducedMotion() && ms > 0 && el.animate) el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.85 }, { opacity: 1 }], { duration: ms }); }
-  function flyGhost(o, from, to, ms) {
+  function fromTo(box, target) { return `translate(${target.left + target.width / 2 - box.left - box.width / 2}px, ${target.top + target.height / 2 - box.top - box.height / 2}px) scale(${box.width > 0 ? target.width / box.width : 1})`; }
+  function flyGhost(o, from, to, ms, opts = {}) {
+    const reveal = () => { if (opts.hideEl) opts.hideEl.style.visibility = ''; };
+    if (!o || !from || !to || from.width <= 0 || to.width <= 0 || reducedMotion() || ms <= 0) { reveal(); return null; }
     const g = document.createElement('img'); g.className = 'flyer'; g.src = imgOf(o); g.alt = '';
-    Object.assign(g.style, { left: from.left + 'px', top: from.top + 'px', width: from.width + 'px' });
+    if (opts.beat) g.dataset.beat = '1';
+    const h = from.width * (680 / 488);
+    Object.assign(g.style, { left: from.left + 'px', top: (from.top + (from.height - h) / 2) + 'px', width: from.width + 'px' });
+    if (opts.hideEl) opts.hideEl.style.visibility = 'hidden';
+    g._reveal = reveal;
     document.body.appendChild(g);
-    flyTo(g, to, ms);
-    setTimeout(() => g.remove(), ms + 60);
+    const anim = motion(g, [{ transform: 'none', opacity: 1 }, { transform: fromTo(g.getBoundingClientRect(), to), opacity: opts.fade ? 0 : 1 }], ms, EASE);
+    const finish = () => { if (g._reveal) { g._reveal(); g._reveal = null; } g.remove(); };
+    if (anim) { anim.onfinish = finish; anim.oncancel = finish; } else finish();
+    return g;
   }
   function collectNotices() {
     const all = G.g.notices;
@@ -776,7 +818,7 @@
     const o = G.g.obj(id); if (!o) return;
     const who = G.g.players[o.controller !== undefined && o.controller !== null ? o.controller : o.owner].name;
     const verb = label ? esc(label.includes(o.name) ? label : `${o.name}: ${label}`) : `${esc(who)} ${G.g.isT(o, 'Land') ? 'plays' : 'casts'} ${esc(o.name)}`;
-    const el = document.createElement('div'); el.className = 'spot'; el.id = 'spot';
+    const el = document.createElement('div'); el.className = 'spot'; el.id = 'spot'; el.dataset.id = id;
     el.innerHTML = `<div class="flipper"><img src="${imgOf(o)}" alt="${esc(o.name)}"><div class="bk"></div></div><p>${verb}</p>`;
     document.body.appendChild(el);
     if (!from || reducedMotion()) { motion(el, [{ opacity: 0 }, { opacity: 1 }], Math.min(ms, 200)); return; }
@@ -986,11 +1028,29 @@
     if (b) return uiAction(b.dataset.act, b.dataset);
     const pop = e.target.closest('.menu-pop'); if (pop) return;
     closePop();
-    const orb = e.target.closest('[data-orb]'); if (orb && orbClick(+orb.dataset.orb)) return;
-    const c = e.target.closest('.card[data-id]'); if (c) return cardClick(+c.dataset.id, c);
+    const orb = e.target.closest('[data-orb]');
+    if (orb) {
+      if (G.presenting && !isWatch()) { finishShow(); return; }
+      if (orbClick(+orb.dataset.orb)) return;
+    }
+    const c = e.target.closest('.card[data-id]');
+    if (c) {
+      const id = +c.dataset.id;
+      if (G.presenting && !isWatch()) {
+        // Skip the show, then play the clicked card only if the next decision is plain priority: never answer a prompt the player hasn't seen.
+        finishShow();
+        const live = document.querySelector(`.board .card[data-id="${id}"]`) || document.querySelector(`.board .card[data-group*=",${id},"]`);
+        if (live && G.dec && G.dec.kind === 'priority') return cardClick(+live.dataset.id, live);
+        return;
+      }
+      return cardClick(id, c);
+    }
     const f = e.target.closest('[data-focus]'); if (f && !G.g.players[+f.dataset.focus].out) { G.pin = { pid: +f.dataset.focus, turn: G.g.turnNo }; return render(); }
   }
+  const ACT_SKIP = new Set(['pass', 'endturn', 'payAuto', 'confirmPicks', 'attackAll', 'attackNone', 'attackGo', 'blockGo', 'blockClear', 'pickphys', 'cancel', 'undo']);
   function uiAction(act, data) {
+    // A button pressed during the computer's show only skips the show; the decision that follows must be seen before it can be answered.
+    if (G.presenting && !isWatch() && ACT_SKIP.has(act)) { finishShow(); return; }
     const d = G.dec;
     switch (act) {
       case 'gamemenu': openGameMenu(); break;
@@ -1015,7 +1075,7 @@
       case 'toggleLog': G.logOpen = !G.logOpen; $('#tbl').classList.toggle('nolog', !G.logOpen); break;
       case 'pause': G.paused = !G.paused; render(); if (!G.paused) pump(); break;
       case 'speed': G.speed = G.speed >= 4 ? 0.5 : G.speed * 2; render(); break;
-      case 'step': G.paused = true; if (!G.presenting) { G.stepOnce = true; pump(); } else render(); break;
+      case 'step': G.paused = true; if (G.presenting) finishShow(); else { G.stepOnce = true; pump(); } break;
       case 'mute': toggleMute(); break;
       case 'pace': G.ctl.pace = { slow: 'normal', normal: 'fast', fast: 'slow' }[G.ctl.pace]; store.set('ft-control', G.ctl); break;
       case 'concede': {
@@ -1150,7 +1210,7 @@
     const before = captureRects();
     if (g.multi) { for (const x of p) { renderHud(x.id, 'hudP' + x.id); renderField(x.id, 'P' + x.id); } renderPanes(); }
     else { renderHud(them, 'hudT'); renderHud(me, 'hudM'); renderField(them, 'T'); renderField(me, 'M'); }
-    renderMid(); renderHand(); renderStack(); renderLog(); renderFeed(); fitFields(); renderLines(); renderOver(); renderOut();
+    renderMid(); renderHand(); renderStack(); renderLog(); renderFeed(); fitFields(); cancelFlips(); positionBlockers(); renderLines(); renderOver(); renderOut();
     playFlip(before);
     collectNotices();
     if (!G.veil) tickLife();
@@ -1503,7 +1563,7 @@
     const spread = Math.min(3, 18 / Math.max(n, 1));
     return `<div class="hand" style="--overlap:${overlap}px">${list.map((c, i) => {
       const t = i - (n - 1) / 2;
-      return cardHtml(c).replace('data-id=', `style="--fr:${(t * spread).toFixed(2)}deg;--fy:${(t * t * spread * 0.9).toFixed(1)}px" data-id=`);
+      return `<div class="hslot" data-hid="${c.id}">${cardHtml(c).replace('data-id=', `style="--fr:${(t * spread).toFixed(2)}deg;--fy:${(t * t * spread * 0.9).toFixed(1)}px" data-id=`)}</div>`;
     }).join('')}</div>`;
   }
   function renderHand() {
@@ -1523,19 +1583,21 @@
     const hand = $('.hand'), board = $('#board');
     if (!hand || !board) return;
     const zoom = parseFloat(getComputedStyle(hand).getPropertyValue('--handzoom')) || 2.4, b = board.getBoundingClientRect(), gap = 6;
-    for (const c of hand.querySelectorAll('.card')) {
-      const mid = c.offsetParent.getBoundingClientRect().left + c.offsetLeft + c.offsetWidth / 2, half = c.offsetWidth * zoom / 2;
+    for (const s of hand.querySelectorAll('.hslot')) {
+      const c = s.firstElementChild; if (!c) continue;
+      const mid = (s.offsetParent ? s.offsetParent.getBoundingClientRect().left + s.offsetLeft : s.getBoundingClientRect().left) + s.offsetWidth / 2, half = s.offsetWidth * zoom / 2;
       c.style.setProperty('--nudge', Math.max(0, b.left + gap + half - mid) - Math.max(0, mid + half - (b.right - gap)) + 'px');
     }
   }
-  addEventListener('resize', () => requestAnimationFrame(() => render()));
+  let resizeRaf = 0;
+  addEventListener('resize', () => { if (!resizeRaf) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; if (S.screen === 'game') render(); }); });
   function renderStack() {
     const g = G.g;
-    $('#stackview').innerHTML = g.stack.slice(0, g.stack.length - (G.veil ? G.veil.stackHide : 0)).map(it => {
+    setHtml($('#stackview'), g.stack.slice(0, g.stack.length - (G.veil ? G.veil.stackHide : 0)).map(it => {
       const pic = it.src ? imgOf(it.src) : '';
       const tgt = (it.c && it.c._picked && it.c._picked.length) ? `→ ${it.c._picked.map(o => o.name).join(', ')}` : '';
       return `<div class="stackitem" data-si="${g.stack.indexOf(it)}" ${it.src ? `data-src="${it.src.id}"` : ''}>${pic ? `<img src="${pic}" alt="">` : '<div></div>'}<div>${esc(it.label)}<small>${esc(g.players[it.controller].name)} ${esc(tgt)}</small></div></div>`;
-    }).join('');
+    }).join(''));
   }
   let logCount = -1;
   function renderLog() {
@@ -1605,34 +1667,114 @@
       <div class="overbtns"><button class="btn main" data-act="again">Play again</button>${watch ? '' : '<button class="btn" data-act="viewStats">View stats</button>'}<button class="btn" data-act="quit">Change decks</button></div></div></div>`;
     $('#board').appendChild(el);
   }
-  // FLIP: cards glide from where they were to where they are.
+  // Shifts blocking creatures partway toward the attacker they block without resetting unchanged offsets.
+  function positionBlockers() {
+    const g = G.g, pairs = [];
+    if (g.combat) for (const a of g.combat.attackers) for (const b of a.blockers) pairs.push([b, a.id]);
+    if (G.blocks) for (const [b, a] of G.blocks) pairs.push([b, a]);
+    const want = new Map();
+    for (const [bid, aid] of pairs) {
+      const be = document.querySelector(`.field .card[data-group*=",${bid},"]`), ae = document.querySelector(`.field .card[data-group*=",${aid},"]`);
+      if (!be || !ae) continue;
+      const br = be.getBoundingClientRect(), ar = ae.getBoundingClientRect();
+      if (br.width <= 0 || ar.width <= 0) continue;
+      const cx = parseFloat(be.style.getPropertyValue('--bx')) || 0, cy = parseFloat(be.style.getPropertyValue('--by')) || 0;
+      const dx = ar.left + ar.width / 2 - (br.left - cx + br.width / 2), dy = ar.top + ar.height / 2 - (br.top - cy + br.height / 2);
+      want.set(be, [Math.max(-28, Math.min(28, dx * 0.22)).toFixed(1) + 'px', Math.max(-18, Math.min(18, dy * 0.16)).toFixed(1) + 'px']);
+    }
+    for (const c of document.querySelectorAll('.field .card.bf')) {
+      const v = want.get(c);
+      if (v) {
+        if (c.style.getPropertyValue('--bx') !== v[0]) c.style.setProperty('--bx', v[0]);
+        if (c.style.getPropertyValue('--by') !== v[1]) c.style.setProperty('--by', v[1]);
+      } else {
+        if (c.style.getPropertyValue('--bx')) c.style.removeProperty('--bx');
+        if (c.style.getPropertyValue('--by')) c.style.removeProperty('--by');
+      }
+    }
+  }
+  function cancelFlips() {
+    for (const el of document.querySelectorAll('.field .card[data-id], .hand .hslot, .hand .card[data-id]')) {
+      if (el._flip) { el._flip.cancel(); el._flip = null; }
+    }
+  }
+  function runFlip(el, frames, ms) {
+    if (el._flip) { el._flip.cancel(); el._flip = null; }
+    if (!el.animate || ms <= 0) return;
+    const a = el.animate(frames, { duration: ms, easing: EASE });
+    el._flip = a;
+    const clear = () => { if (el._flip === a) el._flip = null; };
+    a.onfinish = clear; a.oncancel = clear;
+  }
+  // FLIP: cards glide from where they were (hand, command zone, stack, spot or another battlefield slot) to where they are.
   function captureRects() {
     const m = new Map(); if (reducedMotion()) return m;
-    for (const el of document.querySelectorAll('.field .card[data-id], .hand .card[data-id]')) {
-      const seen = { r: el.getBoundingClientRect(), hand: !!el.closest('.hand'), tapped: el.classList.contains('tapped') };
-      for (const id of (el.dataset.group || ',' + el.dataset.id + ',').split(',').filter(Boolean)) m.set(id, seen);
+    for (const el of document.querySelectorAll('.field .card[data-id], .hand .card[data-id], .cmdz .card[data-id]')) {
+      if (el.classList.contains('veiled')) continue;
+      const inHand = !!el.closest('.hand'), slot = inHand ? el.closest('.hslot') : null;
+      const r = el.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) continue;
+      const ids = (el.dataset.group || ',' + el.dataset.id + ',').split(',').filter(Boolean);
+      const seen = { r, sr: slot ? slot.getBoundingClientRect() : r, zone: inHand ? 'hand' : el.closest('.cmdz') ? 'cmd' : 'bf', tapped: el.classList.contains('tapped'), n: ids.length };
+      for (const id of ids) m.set(id, seen);
+    }
+    for (const it of document.querySelectorAll('#stackview .stackitem[data-src]')) {
+      const id = it.dataset.src, r = ($('img', it) || it).getBoundingClientRect();
+      if (id && r.width > 0 && r.height > 0 && !m.has(id)) m.set(id, { r, sr: r, zone: 'stack', tapped: false, n: 1 });
+    }
+    const spot = $('#spot');
+    if (spot && spot.dataset.id) {
+      const r = ($('.flipper img', spot) || spot).getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) m.set(spot.dataset.id, { r, sr: r, zone: 'spot', tapped: false, n: 1 });
     }
     return m;
   }
   function playFlip(before) {
-    if (!before.size) return;
-    const ease = { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' };
-    const lib = $('#hudM .ztile.lib');
+    if (!before.size || reducedMotion()) return;
+    const ms = flipMs(), lib = $('#hudM .ztile.lib');
+    let mergeGhosts = 0;
     for (const el of document.querySelectorAll('.field .card[data-id], .hand .card[data-id]')) {
-      const old = before.get(el.dataset.id), inHand = !!el.closest('.hand'), now = el.getBoundingClientRect();
+      if (el.classList.contains('veiled')) continue;
+      const id = el.dataset.id, ids = (el.dataset.group || ',' + id + ',').split(',').filter(Boolean);
+      if (G.handOffIds && ids.some(x => G.handOffIds.has(+x))) continue;
+      const inHand = !!el.closest('.hand'), target = inHand ? (el.closest('.hslot') || el) : el;
+      const old = before.get(id), now = target.getBoundingClientRect();
+      if (now.width <= 0 || now.height <= 0) continue;
       if (!old) {
-        if (el.classList.contains('veiled')) continue;
-        if (inHand && lib) { const r = lib.getBoundingClientRect(); el.animate([{ translate: `${r.left + r.width / 2 - now.left - now.width / 2}px ${r.top + r.height / 2 - now.top - now.height / 2}px`, scale: r.width / now.width, opacity: 0.4 }, { translate: '0 0', scale: 1, opacity: 1 }], ease); }
-        else el.animate([{ scale: 0.7, opacity: 0 }, { scale: 1, opacity: 1 }], ease);
+        if (inHand && lib) {
+          const r = lib.getBoundingClientRect();
+          if (r.width > 0) runFlip(target, [{ translate: `${r.left + r.width / 2 - now.left - now.width / 2}px ${r.top + r.height / 2 - now.top - now.height / 2}px`, scale: r.width / now.width, opacity: 0.4 }, { translate: '0 0', scale: 1, opacity: 1 }], ms);
+        } else runFlip(el, [{ scale: 0.78, opacity: 0 }, { scale: 1, opacity: 1 }], ms);
         continue;
       }
+      if (inHand && old.zone === 'hand') {
+        const dx = old.sr.left + old.sr.width / 2 - now.left - now.width / 2, dy = old.sr.top + old.sr.height / 2 - now.top - now.height / 2;
+        if (Math.abs(dx) >= 1.5 || Math.abs(dy) >= 1.5) runFlip(target, [{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], ms);
+        continue;
+      }
+      if (!inHand && old.zone !== 'bf') {
+        const o = G.g.obj(+id);
+        if (o) { flyGhost(o, old.r, now, ms, { hideEl: el }); continue; }
+      }
       const dx = old.r.left + old.r.width / 2 - now.left - now.width / 2, dy = old.r.top + old.r.height / 2 - now.top - now.height / 2;
-      const tapped = el.classList.contains('tapped'), turned = old.tapped !== tapped, resized = old.hand !== inHand;
-      if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && !turned && !resized) continue;
-      const from = { translate: `${dx}px ${dy}px` }, to = { translate: '0 0' };
-      if (turned) { from.rotate = tapped ? '-7deg' : '7deg'; to.rotate = '0deg'; }
-      if (resized) { from.scale = old.r.width / now.width; to.scale = 1; }
-      el.animate([from, to], ease);
+      const tapped = el.classList.contains('tapped'), turned = !inHand && old.tapped !== tapped, resized = Math.abs(old.r.width - now.width) > 2;
+      if (Math.abs(dx) >= 1.5 || Math.abs(dy) >= 1.5 || turned || resized) {
+        const from = { translate: `${dx}px ${dy}px` }, to = { translate: '0 0' };
+        if (turned) { from.rotate = tapped ? '-7deg' : '7deg'; to.rotate = '0deg'; }
+        if (resized) { from.scale = old.r.width / now.width; to.scale = 1; }
+        runFlip(target, [from, to], ms);
+      }
+      // Fly cards that just joined an existing battlefield group (e.g. playing a second Forest or merging untapped lands).
+      if (!inHand && ids.length > 1) {
+        let grew = false;
+        for (const mid of ids) {
+          if (mid === id) continue;
+          const prev = before.get(mid), mo = G.g.obj(+mid);
+          if (prev && prev.zone !== 'bf' && mo) flyGhost(mo, prev.r, now, ms);
+          else if (prev && prev.zone === 'bf' && mo && mergeGhosts < 6 && Math.hypot(prev.r.left - now.left, prev.r.top - now.top) > 12) { mergeGhosts++; flyGhost(mo, prev.r, now, ms); }
+          else if (!prev && old.n < ids.length) grew = true;
+        }
+        if (grew) runFlip(el, [{ scale: 1.07 }, { scale: 1 }], Math.min(ms, 180));
+      }
     }
   }
 
@@ -1805,7 +1947,6 @@
   }
   function onDecisionRefresh() { if (G.dec && G.dec.kind === 'priority') { MTG_UNDO.refresh(G.g, G.dec); render(); } }
 
-  addEventListener('resize', () => { if (S.screen === 'game') render(); });
   // Ctrl and Ctrl+Shift count only when pressed alone, so Ctrl+C and friends still work.
   let chord = { ctrl: false, shift: false, other: false }, lastQ = 0;
   const resetChord = () => { chord = { ctrl: false, shift: false, other: false }; };
@@ -1820,16 +1961,21 @@
     if (S.screen !== 'game' || e.repeat || !G.g || G.g.over) return;
     const el = document.activeElement, tag = el.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && !e.altKey) { const m = $('#mbg'); if (!m || m.dataset.choice) undoStep(); return; }
+    if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && !e.altKey) { const m = $('#mbg'); if (!m || m.dataset.choice) { if (G.presenting && !isWatch()) { finishShow(); return; } undoStep(); } return; }
     if ($('#mbg')) return;
-    if ((e.key === 'Enter' || e.key === ' ') && el.classList && el.classList.contains('card')) { e.preventDefault(); return cardClick(+el.dataset.id, el); }
+    if ((e.key === 'Enter' || e.key === ' ') && el.classList && el.classList.contains('card')) {
+      e.preventDefault();
+      const id = +el.dataset.id;
+      if (G.presenting && !isWatch()) { finishShow(); const live = document.querySelector(`.board .card[data-id="${id}"]`) || document.querySelector(`.board .card[data-group*=",${id},"]`); if (live && G.dec && G.dec.kind === 'priority') return cardClick(+live.dataset.id, live); return; }
+      return cardClick(id, el);
+    }
     if ((e.key === 'Enter' || e.key === ' ') && tag === 'BUTTON') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === ' ') { if (G.dec && G.dec.kind === 'priority') { e.preventDefault(); answer(-1); } return; }
-    if (e.key === 'Enter') { e.preventDefault(); return passWith(e.shiftKey ? 'turn' : 'opp'); }
+    if (e.key === ' ') { if (G.presenting && !isWatch()) { e.preventDefault(); finishShow(); return; } if (G.dec && G.dec.kind === 'priority') { e.preventDefault(); answer(-1); } return; }
+    if (e.key === 'Enter') { e.preventDefault(); if (G.presenting && !isWatch()) { finishShow(); return; } return passWith(e.shiftKey ? 'turn' : 'opp'); }
     if (e.key === 'Escape') { if (G.passMode) { G.passMode = null; render(); } return; }
     if (e.key === 'm' || e.key === 'M') { toggleMute(); return; }
-    if (e.key === 'q' || e.key === 'Q') { const now = Date.now(); if (now - lastQ < 450) { lastQ = 0; tapAllLands(); } else lastQ = now; }
+    if (e.key === 'q' || e.key === 'Q') { const now = Date.now(); if (now - lastQ < 450) { lastQ = 0; if (G.presenting && !isWatch()) { finishShow(); return; } tapAllLands(); } else lastQ = now; }
   });
   addEventListener('keyup', e => {
     if (e.key !== 'Control' && e.key !== 'Shift') return;
