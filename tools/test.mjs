@@ -1322,5 +1322,13 @@ console.log('fuzz digital', fuzz(+(process.argv[2] || 200), false));
 console.log('fuzz physical', fuzz(+(process.argv[2] || 200), true));
 console.log('fuzz Full Control payment', fuzz(50, false, 2, true), fuzz(50, true, 2, true));
 console.log('fuzz old-save rules', fuzz(50, false, undefined), fuzz(50, true, undefined));
+console.log('fuzz rules v4', fuzz(80, false, 4), fuzz(80, true, 4), fuzz(30, false, 4, true));
+// Rules-version 4 checks live in their own file; their result counts here.
+{
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['tools/test-v4.mjs'], { encoding: 'utf8' });
+  process.stdout.write(r.stdout); process.stderr.write(r.stderr || '');
+  check('tools/test-v4.mjs passes', r.status === 0, r.status);
+}
 console.log(`scenario checks: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

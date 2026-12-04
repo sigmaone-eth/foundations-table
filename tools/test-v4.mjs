@@ -76,5 +76,26 @@ for (const [v, seats, draws] of [[4, 3, true], [4, 2, false], [3, 3, false]]) {
     check(`v${v}: stun ${v >= 4 ? 'kept' : 'removed'} under Waterknot`, (bear.counters.stun || 0) === (v >= 4 ? 1 : 0), bear.counters);
   }
 }
+
+// A commander bounced to hand may go to the command zone instead (v4); old games keep it in hand silently.
+for (const v of [3, 4]) {
+  const g = mk(v); const p = g.players[0]; const cmd = g.obj(p.commanderId);
+  g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 0); g.pending = [];
+  g.move(cmd, 'hand');
+  const it = g.settle(); let r = it.next(), asked = false;
+  for (let n = 0; !r.done && n < 20; n++) { if (/command zone/.test(r.value.prompt || '')) { asked = true; r = it.next([0]); } else r = it.next(r.value.kind === 'choose' ? [0] : -1); }
+  check(`v${v}: bounced commander ${v >= 4 ? 'offers' : 'does not offer'} the command zone`, asked === (v >= 4) && cmd.zone === (v >= 4 ? 'command' : 'hand'), [asked, cmd.zone]);
+}
+// A player leaving a 3-player game returns what their Grasp of Fate exiled (v4).
+{
+  const decks = ['wretched-ranks', 'calling-all-angels', 'keen-engineering'];
+  const g = new Game({ seed: 5, first: 0, v: 4, seats: decks.map((deck, i) => ({ deck, kind: 'human', name: 'P' + i })) });
+  g.turnNo = 2; g.active = 1; g.phase = 'main1';
+  const grasp = put(g, 0, 'Grasp of Fate'); const foe = put(g, 1, 'Mind Stone');
+  grasp.linkExile = [foe.id]; g.move(foe, 'exile');
+  g.eliminate(0, 'test', 3);
+  const it = g.settle(); let r = it.next(); for (let n = 0; !r.done && n < 20; n++) r = it.next(r.value.kind === 'choose' ? [0] : -1);
+  check('v4: Grasp exile ends when its owner leaves', foe.zone === 'bf', foe.zone);
+}
 console.log(`v4 checks: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

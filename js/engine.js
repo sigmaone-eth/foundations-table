@@ -656,10 +656,10 @@
         c.t.push(spec.n ? picked : (picked[0] || null));
       }
       c.tz = c._picked.map(o => this.isPlayer(o) ? null : [o, o.zcc]);
-      for (const o of c._picked) if (!this.isPlayer(o)) this.emit('targeted', { obj: o, by: c.controller, c });
-      for (const o of c._picked) if (!this.isPlayer(o) && o.zone === 'bf' && this.has(o, 'Ward') ) { }
+      if (!c._deferTargeted) this.emitTargeted(c);
       return true;
     }
+    emitTargeted(c) { for (const o of c._picked || []) if (!this.isPlayer(o)) this.emit('targeted', { obj: o, by: c.controller, c }); }
     wardChecks(c) {
       for (const o of c._picked || []) {
         if (this.isPlayer(o) || o.zone !== 'bf' || o.controller === c.controller) continue;
@@ -972,6 +972,8 @@
       }
       if (d.types.includes('Enchantment') && d.subs.includes('Aura')) specs = sp.targets;
       card.zone = 'stack-pending';
+      // From v4 a spell's "becomes the target" triggers wait until the cast is complete (CR 601.2i).
+      if (this.cfg.v >= 4) c._deferTargeted = true;
       if (!(yield* this.chooseTargets(specs, c))) { card.zone = from; return false; }
       card.zone = from;
       if (sp.addCost) {
@@ -1000,6 +1002,7 @@
       this.fxStack(item);
       this.players[pid].spellsThisTurn = (this.players[pid].spellsThisTurn || 0) + 1;
       this.players[pid].stats.spells++;
+      if (c._deferTargeted) { c._deferTargeted = false; this.emitTargeted(c); }
       this.wardChecks(c);
       this.emit('cast', { card, player: pid, c, v: this.v(card) });
       return true;
@@ -1163,6 +1166,8 @@
       if (this.live().length === 1) this.live()[0].place = 1;
       const gone = o => o.owner === pid;
       for (const o of this.bf) if (!gone(o) && o.controller === pid) o.controller = o.owner;
+      // "Until this leaves the battlefield" exiles end when it leaves the game with its owner (v4).
+      if (this.cfg.v >= 4) for (const o of this.bf) if (gone(o) && o.linkExile && !this.adef(o).keepLink) this.pendingReturn(o);
       for (const o of this.objs.values()) if (gone(o)) o.zone = 'gone';
       this.bf = this.bf.filter(o => !gone(o));
       this.stack = this.stack.filter(s => s.controller !== pid && !(s.src && gone(s.src)));
