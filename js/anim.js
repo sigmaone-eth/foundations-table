@@ -1,7 +1,7 @@
 // Turns what the engine just did into beats shown one at a time. Pure timing and order: no DOM, and the engine never waits for it.
 (function (root) {
   'use strict';
-  const MS = { flip: 420, hold: 1000, taps: 350, stack: 320, beat: 350, announce: 800, land: 300, stagger: 130, settle: 400, resolve: 300, fight: 500, block: 800 };
+  const MS = { flip: 300, hold: 1000, taps: 240, stack: 260, beat: 220, announce: 700, land: 260, stagger: 120, settle: 300, resolve: 260, fight: 380, block: 550 };
   const thinkMs = rand => 400 + Math.floor(rand() * 801);
 
   // ctx: { isCpu(pid), active, action }. action is the priority action, attack or block that produced these events.
