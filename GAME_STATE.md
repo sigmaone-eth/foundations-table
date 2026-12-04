@@ -1,7 +1,7 @@
 # Foundations Table: current state
 
 Checked 2026-11-10 against the code in this folder.
-Local folder matches the live artifact (version 46, published 2026-11-18).
+Local folder matches the live artifact (version 47, published 2026-12-04, audit fixes).
 Link: https://claude.ai/artifact/KgGbtThn6JWzMa5GvxzXuh
 
 ## What works
