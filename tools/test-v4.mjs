@@ -67,7 +67,7 @@ for (const [v, seats, draws] of [[4, 3, true], [4, 2, false], [3, 3, false]]) {
 {
   const lock = 'Waterknot';
   for (const v of [3, 4]) {
-    const g = mk(v); const bear = put(g, 0, Object.keys(MTG_ORACLE).find(n => MTG_ORACLE[n].type === 'Creature — Bear') || 'Mind Stone');
+    const g = mk(v); const bear = put(g, 0, Object.keys(MTG_ORACLE).find(n => /^Creature/.test(MTG_ORACLE[n].type) && !MTG_ORACLE[n].text));
     bear.tapped = true; bear.counters.stun = 1;
     const k = g.newObj(lock, 1); g.enterCore(k, 1, { attach: bear }); k.attachedTo = bear.id; k.attachZcc = bear.zcc; g.pending = [];
     g.active = 0; const it = g.turn(); let r = it.next(); for (let n = 0; n < 5 && !r.done && g.phase === 'untap'; n++) r = it.next(-1);

@@ -672,8 +672,13 @@
       let any = false, had = false;
       const check = (o, spec) => {
         if (!o) return null; had = true;
-        if (this.isPlayer(o)) { any = true; return o; }
+        const v4 = this.cfg.v >= 4;
+        if (this.isPlayer(o)) {
+          if (v4 && (o.out || (o.id !== c.controller && this.playerHexproof(o.id)))) return null;
+          any = true; return o;
+        }
         const z = (c.tz || []).find(x => x && x[0] === o);
+        if (v4 && spec && spec.any && !spec.f && o.zone === 'bf' && !this.isCreature(o) && !this.isT(o, 'Planeswalker') && !this.isT(o, 'Battle')) return null;
         if (z && o.zcc !== z[1]) return null;
         if (o.zone === 'bf' && !this.canTarget(o, c.controller)) return null;
         if (spec.f && !spec.f(this, o, c)) return null;
@@ -1048,9 +1053,9 @@
     }
     counterItem(it, opts = {}) {
       const i = this.stack.indexOf(it); if (i < 0) return false;
+      if (it.kind === 'spell' && it.src.def.cantCounter) { this.say(`${it.src.name} can't be countered.`); return false; }
       this.fx('countered', { id: it.src ? it.src.id : null, kind: it.kind, label: it.label });
       if (it.kind === 'spell') {
-        if (it.src.def.cantCounter) { this.say(`${it.src.name} can't be countered.`); return false; }
         this.stack.splice(i, 1); it.src.zone = 'limbo'; this.move(it.src, it.c.flashback ? 'exile' : 'gy');
         this.say(`${it.src.name} is countered.`, 'counter'); this.touch(); return true;
       }
@@ -1190,10 +1195,15 @@
       }
       for (const o of this.bf.slice()) {
         const d = o.def;
+        // From cfg.v 4: an "Enchant creature" Aura on a non-creature goes to the graveyard and Equipment
+        // on a non-creature (an uncrewed Vehicle) becomes unattached (CR 704.5m, 704.5n).
+        const v4 = this.cfg.v >= 4;
         if (d.subs && d.subs.includes('Aura')) {
           const t = this.attached(o);
-          if (!t) { acted = true; this.say(`${o.name} falls off.`); this.move(o, 'gy'); }
+          const wrong = v4 && t && /^Enchant creature$/m.test(d.text || '') && !this.isCreature(t);
+          if (!t || wrong) { acted = true; this.say(`${o.name} falls off.`); this.move(o, 'gy'); }
         } else if (o.attachedTo && !this.attached(o)) { o.attachedTo = null; this.touch(); }
+        else if (v4 && o.attachedTo && d.subs && d.subs.includes('Equipment') && !this.isCreature(this.attached(o))) { o.attachedTo = null; acted = true; this.say(`${o.name} becomes unattached.`); this.touch(); }
       }
       // Legend rule
       for (const p of this.players) {
@@ -1205,12 +1215,14 @@
           this.batch(() => { for (const o of seen[n]) if (o !== keep[0]) { this.say(`${o.name} goes to the graveyard (legend rule).`); this.move(o, 'gy', { wouldDie: true }); } });
         }
       }
-      // Commanders that hit graveyard or exile may go to the command zone
+      // Commanders that hit graveyard or exile may go to the command zone. From cfg.v 4 also hand and
+      // library (CR 903.9b); a draw doesn't change zcc, so drawing a commander that stayed in the library asks nothing.
       for (const p of this.players) {
         const cmd = this.obj(p.commanderId);
-        if (cmd && (cmd.zone === 'gy' || cmd.zone === 'exile') && cmd._askedZcc !== cmd.zcc) {
+        const toHandLib = this.cfg.v >= 4 && !p.physical && !p.out && cmd && (cmd.zone === 'hand' || cmd.zone === 'lib');
+        if (cmd && (cmd.zone === 'gy' || cmd.zone === 'exile' || toHandLib) && cmd._askedZcc !== cmd.zcc) {
           cmd._askedZcc = cmd.zcc; acted = true;
-          const yes = yield* this.may(p.id, `Return ${cmd.name} to the command zone?`, { ai: 'yes', card: cmd.id });
+          const yes = yield* this.may(p.id, `Put ${cmd.name} into the command zone${cmd.zone === 'hand' ? ' instead of your hand' : cmd.zone === 'lib' ? ' instead of your library' : ''}?`, { ai: cmd.zone === 'hand' ? 'no' : 'yes', card: cmd.id });
           if (yes) { this.removeFromZone(cmd); cmd.zone = 'command'; cmd.zcc++; p.command.push(cmd); this.touch(); this.say(`${cmd.name} returns to the command zone.`); }
         }
       }
@@ -1640,7 +1652,7 @@
           p = this.nextSeat(p); continue;
         }
         const a = (this.cfg.v >= 4 ? dec.actions : acts)[ans];
-        if (!a) continue;
+        if (!a) { if (this.cfg.v >= 4) throw new Error(`priority answer ${ans} matches no action`); continue; }
         yield* this.perform(p, a);
         passes = a.type === 'float' ? passes : 0;
       }

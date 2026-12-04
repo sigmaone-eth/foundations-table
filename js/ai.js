@@ -73,7 +73,14 @@
     const text = (top.src && top.src.def.text) || '';
     const stopsDestroy = /destroy|damage/i.test(text) && !/exile|return|sacrifice|gets? -/i.test(text);
     const targeted = top.c && top.c._picked && top.c._picked.length > 0;
-    return card.def.spell.ai === 'protect' && targeted ? true : stopsDestroy;
+    if (card.def.spell.ai !== 'protect') return stopsDestroy;
+    // A protect spell only helps if what it gives answers the threat: hexproof beats any targeted spell,
+    // indestructible or a return-when-it-dies beats destroy and damage, a pump only beats damage.
+    const mine = card.def.text || '';
+    if (/hexproof|shroud|protection from/i.test(mine)) return targeted || stopsDestroy;
+    if (/indestructible|dies|graveyard/i.test(mine)) return stopsDestroy;
+    if (/[+]\d+\/[+]\d+/.test(mine)) return stopsDestroy && /damage/i.test(text) && !/destroy/i.test(text);
+    return stopsDestroy;
   }
   function shieldScore(g, pid, card) {
     const top = g.stack[g.stack.length - 1], at = threatened(g, pid)[0];
@@ -382,7 +389,7 @@
     for (const a of threats) {
       if (g.has(a, 'Menace')) { const two = free.filter(b => g.canBlock({ ...b, tapped: false }, a) || g.canBlock(b, a)); if (two.length >= 2) { free.splice(free.indexOf(two[0]), 1); free.splice(free.indexOf(two[1]), 1); continue; } total += g.pow(a); continue; }
       const i = free.findIndex(b => blockerCould(g, b, a));
-      if (i >= 0) { free.splice(i, 1); if (g.has(a, 'Trample')) total += Math.max(0, g.pow(a) - g.tou(free[i] || a)); continue; }
+      if (i >= 0) { const [blk] = free.splice(i, 1); if (g.has(a, 'Trample')) total += Math.max(0, g.pow(a) - g.tou(blk)); continue; }
       total += g.pow(a);
     }
     return total;
@@ -570,6 +577,12 @@
     const objOf = op => (op.obj ? g.obj(op.obj) : null);
     if (dec.target) {
       const ranked = bestTargetFor(g, options, ai, dec.ctx);
+      // Damage split by power (Monstrous Onslaught) fits a budget; anything else (Water Whip) takes the best enemy targets.
+      if (ai === 'badMany' && !/damage/i.test((dec.spec && dec.spec.text) || '')) {
+        const me = dec.ctx.controller, out = [];
+        for (const [score, i] of ranked) { const o = objOf(options[i]); if (!o || o.controller === me || score < 0) continue; out.push(i); if (out.length === max) break; }
+        return out.length >= min ? out : take(min);
+      }
       if (ai === 'badMany') {
         const me = dec.ctx.controller; let left = g.maxPower(me); const out = [];
         for (const [score, i] of ranked) { const o = objOf(options[i]); if (!o || o.controller === me || score < 0) continue; const need = g.tou(o) - o.damage; if (need <= left) { out.push(i); left -= need; } if (out.length === max) break; }
