@@ -22,7 +22,8 @@ let n = 0, bytes = 0;
 for (const [u, f, key] of jobs) {
   if (!fs.existsSync(f)) {
     if (!okImg(u)) { console.warn(`SKIP ${key}: image URL is not on ${IMG_ORIGIN}: ${u}`); delete map[key]; continue; }
-    const r = await fetch(u, { headers: { 'User-Agent': 'foundations-table/1.0' } });
+    const r = await fetch(u, { headers: { 'User-Agent': 'foundations-table/1.0' }, redirect: 'error' });
+    if (!r.ok) throw new Error(`Image fetch failed (${r.status}) for ${key}: ${u}`);
     fs.writeFileSync(f, Buffer.from(await r.arrayBuffer())); await sleep(60);
   }
   bytes += fs.statSync(f).size; n++;

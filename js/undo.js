@@ -6,11 +6,14 @@
 
   // Manual corrections made at the physical table, and the Full Control flag.
   function applyManual(g, x) {
+    if (!x || typeof x !== 'object') return;
     const p = g.players[x.pid];
-    if (x.key === 'life') p.life += x.n;
-    if (x.key === 'hand') p.physHand = Math.max(0, p.physHand + x.n);
-    if (x.key === 'lib') p.physLib = Math.max(0, p.physLib + x.n);
-    if (x.key === 'lands') p.landsPlayed = Math.max(0, p.landsPlayed + x.n);
+    if (!p) return;
+    const n = Number(x.n);
+    if (x.key === 'life' && Number.isFinite(n)) p.life += n;
+    if (x.key === 'hand' && Number.isFinite(n)) p.physHand = Math.max(0, p.physHand + n);
+    if (x.key === 'lib' && Number.isFinite(n)) p.physLib = Math.max(0, p.physLib + n);
+    if (x.key === 'lands' && Number.isFinite(n)) p.landsPlayed = Math.max(0, p.landsPlayed + n);
     if (x.key === 'manualPay') p.manualPay = !!x.n;
     g.touch();
   }

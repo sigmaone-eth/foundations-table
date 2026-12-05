@@ -24,9 +24,9 @@ fs.writeFileSync('tools/avatar.packs.json', JSON.stringify(packs, null, 1));
 fs.writeFileSync('tools/avatar.raw.json', JSON.stringify(out));
 console.log('packs', packs.length, 'sizes', packs.map(p => `${p.title}:${Object.values(p.cards).reduce((a, b) => a + b, 0)}`).join(', '), 'unique', names.length, 'found', Object.keys(out).length);
 const scripted = fs.readFileSync('js/avatar.js', 'utf8');
-const sb = {}; new Function('globalThis', fs.readFileSync('data/oracle.js', 'utf8'))(sb);
+const oracle = JSON.parse(fs.readFileSync('data/oracle.json', 'utf8'));
 for (const [n, c] of Object.entries(out)) {
-  if (sb.MTG_ORACLE[n] || scripted.includes(JSON.stringify(n).slice(1, -1)) || scripted.includes(n.replace(/'/g, "\\'"))) continue;
+  if (oracle[n] || scripted.includes(JSON.stringify(n).slice(1, -1)) || scripted.includes(n.replace(/'/g, "\\'"))) continue;
   const text = (c.oracle_text ?? '').replace(/\n/g, ' / ').replace(/\s*\([^)]*\)/g, '');
   console.log(`NEW? ${n} | ${c.mana_cost || ''} | ${c.type_line} | ${c.power ?? ''}/${c.toughness ?? ''} | ${text}`);
 }

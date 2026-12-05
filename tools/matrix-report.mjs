@@ -33,7 +33,9 @@ const data = {
   totals: { games, pairings: M.results.length, firstRate: Math.round((first / decided) * 1000) / 10, drawRate: Math.round((draws / games) * 1000) / 10, avgTurns: Math.round((turns / games) * 10) / 10, errors },
 };
 
+const safeJson = v => JSON.stringify(v).replace(/[<>&\u2028\u2029]/g, c => ({ '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' }[c]));
 const html = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <title>Avatar Pack Matchups</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -110,9 +112,9 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   <p class="fine" id="method"></p>
 </div>
 <script>
-const R = ${JSON.stringify(data)};
+const R = ${safeJson(data)};
 const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = v => v === null ? '–' : v.toFixed(1) + '%';
 const packName = p => R.packs[p].title;
 const deckName = d => R.names[d] || d.split('+').map(packName).join(' + ');

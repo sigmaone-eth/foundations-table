@@ -54,9 +54,10 @@
 
   // Finished games. Saved with the page when the viewer is signed in; the browser copy covers everything else.
   const Stats = {
+    key: 'ft-stats', delKey: 'ft-stats-del',
     list: store.get('ft-stats') || [], deleted: store.get('ft-stats-del') || [], col: null,
-    saveLocal() { store.set('ft-stats', this.list); },
-    saveDeleted() { if (this.deleted.length) store.set('ft-stats-del', this.deleted); else store.del('ft-stats-del'); },
+    saveLocal() { store.set(this.key, this.list); },
+    saveDeleted() { if (this.deleted.length) store.set(this.delKey, this.deleted); else store.del(this.delKey); },
     push(rec) {
       if (!this.col) return;
       const { synced, ...doc } = rec;
@@ -71,8 +72,14 @@
         if (!globalThis.claude) return;
         const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
         if (!db || !user || user.can('data.write') === false) return;
+        // Scope local cache and pending deletes to the signed-in user so shared browsers never cross accounts.
+        const uid = String(await user.id());
+        this.key = 'ft-stats:' + uid;
+        this.delKey = 'ft-stats-del:' + uid;
+        this.list = store.get(this.key) || [];
+        this.deleted = store.get(this.delKey) || [];
         // Each player's own subtree, so people with the page link can't read anyone else's games.
-        const col = db.collection('data/users/' + await user.id());
+        const col = db.collection('data/users/' + uid);
         const snap = await col.orderBy('at', 'desc').limit(1000).get();
         this.col = col;
         const pending = new Set(this.deleted);
@@ -287,7 +294,11 @@
     const modeName = m => (m === 'physical' ? 'Physical' : 'Virtual');
     const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const reasonText = r => { const t = String(r || ''); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
-    const recent = games.slice(0, 100).map(r => `<tr><td><button class="ghost del" data-del="${esc(r.id)}">Delete</button></td><td>${esc(when(r.at))}</td><td class="res res-${esc(r.result)}">${r.result === 'draw' ? (r.players ? `Draw (${r.players}p)` : 'Draw') : r.players ? `${r.place ? ordinal(r.place) : '–'} of ${r.players}` : label[r.result] || ''}</td><td class="left">${esc(deckName(r.deck))} vs ${esc((r.oppDecks || [r.oppDeck]).map(deckName).join(', '))}</td><td>${esc(modeName(r.mode))}</td><td>${+r.turns || 0}</td><td>${+r.life || 0} / ${+r.oppLife || 0}</td><td>${+r.spells || 0}</td><td>${+r.damage || 0}</td><td class="left">${esc(reasonText(r.reason))}</td></tr>`).join('');
+    const recent = games.slice(0, 100).map(r => {
+      const pl = Number(r.players) || 0, place = Number(r.place) || 0;
+      const resText = r.result === 'draw' ? (pl ? `Draw (${pl}p)` : 'Draw') : pl ? `${place ? ordinal(place) : '–'} of ${pl}` : label[r.result] || '';
+      return `<tr><td><button class="ghost del" data-del="${esc(r.id)}">Delete</button></td><td>${esc(when(r.at))}</td><td class="res res-${esc(r.result)}">${esc(resText)}</td><td class="left">${esc(deckName(r.deck))} vs ${esc((r.oppDecks || [r.oppDeck]).map(deckName).join(', '))}</td><td>${esc(modeName(r.mode))}</td><td>${+r.turns || 0}</td><td>${+r.life || 0} / ${+r.oppLife || 0}</td><td>${+r.spells || 0}</td><td>${+r.damage || 0}</td><td class="left">${esc(reasonText(r.reason))}</td></tr>`;
+    }).join('');
     const where = Stats.col ? 'Saved privately to your Claude account, so only you can see them.' : 'Saved in this browser only.';
     app.innerHTML = `<div class="menu"><div class="menu-inner">
       <div class="brandtop"><div class="brand"><h1>My stats</h1><p>Every game you finish or concede against the computer. ${where}</p></div><button class="ghost" id="back">Back</button></div>
@@ -1325,7 +1336,7 @@
       <p class="bugsub">Say what happened and what you expected. The game adds the decks, turn and last few moves for you.</p>
       <textarea id="bugText" rows="6" maxlength="1200" placeholder="Example: I attacked the blue player with two creatures and the game would not let me."></textarea>
       <details class="bugctx"><summary>What gets sent with it</summary><pre>${esc(bugContext())}</pre></details>
-      <div class="row-btns"><button class="btn" id="bugNo">Cancel</button>${sends ? '<a class="btn main" id="bugGo" target="_blank" rel="noopener" href="#">Send report</a>' : '<button class="btn main" id="bugGo">Copy report</button>'}</div>
+      <div class="row-btns"><button class="btn" id="bugNo">Cancel</button>${sends ? '<a class="btn main" id="bugGo" target="_blank" rel="noopener noreferrer" href="#">Send report</a>' : '<button class="btn main" id="bugGo">Copy report</button>'}</div>
       <p class="bugsub" id="bugMsg">${sends ? 'Send opens a short form in a new tab with your report filled in. Submit it there.' : 'Copies your report so you can paste it to the game owner.'}</p></div>`;
     document.body.appendChild(bg);
     const ta = $('#bugText', bg), go = $('#bugGo', bg), msg = $('#bugMsg', bg);
@@ -1721,7 +1732,7 @@
     const youVerb = m => m.replace(/^You (search)es/, 'You $1').replace(/^You (\w+?)s/, 'You $1');
     list.innerHTML = g.logs.slice(-250).map(l => `<div class="l-${l.kind || ''}">${esc(youVerb(l.msg))}</div>`).join('');
     list.scrollTop = list.scrollHeight;
-    setHtml($('#logfoot'), `<span class="pill">Seed ${G.cfg.seed}</span>`);
+    setHtml($('#logfoot'), `<span class="pill">Seed ${esc(G.cfg.seed)}</span>`);
   }
   const aiming = () => { const d = G.dec; return !!(d && d.kind === 'choose' && d.target && d.ctx && !$('#mbg')); };
   function renderLines() {
