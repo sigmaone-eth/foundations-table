@@ -1303,46 +1303,249 @@
   // An unaffordable selection must remain editable, including its forced attackers.
   const canDeselectAttacker = id => !G.dec.must.includes(id) || !G.dec.check(attackList());
   // ---------- Bug reports ----------
-  // Reports go to a Google Form the owner made: its pre-filled link, with the answer swapped for the report.
-  // Empty until that link is set, and then Send copies the report instead.
-  const BUG_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSc8OJL-czwrKwPlx4472pNTgT-n0rdCT81TJQnSdwtQwNfRjQ/viewform?usp=pp_url&entry.1364707883=test';
+  const BUG_API = 'https://foundations-api.estefanogomez23.workers.dev';
   const BUILD = '2026-11-18';
   function bugContext() {
+    if (!G.g) return `Build ${BUILD} · No active game`;
     const g = G.g, p = g.players;
     const seats = p.map((x, i) => `${i === G.me && !isWatch() ? 'You' : x.name} (${x.deckName}, ${x.life} life${x.out ? ', out' : ''})`).join('; ');
     const log = g.logs.slice(-12).map(l => '  ' + l.msg).join('\n');
     return `Build ${BUILD} · ${G.cfg.mode}${G.cfg.lab ? ' (card simulator)' : ''} · ${p.length} players · turn ${g.turnNo}, ${phaseName(g.phase)} · ${p[g.active].name} active\nSeats: ${seats}\nGame ${G.cfg.seed}, ${G.answers.length} decisions${G.dec ? ` · waiting on: ${G.dec.kind}${G.dec.prompt ? ' "' + G.dec.prompt.slice(0, 120) + '"' : ''}` : ''}\nLast log lines:\n${log}`;
   }
-  const bugReport = text => `${text.trim()}\n\n---\n${bugContext()}`.slice(0, 1800);
-  function bugLink(report) {
-    try { const u = new URL(BUG_FORM); for (const k of [...u.searchParams.keys()]) if (k.startsWith('entry.')) u.searchParams.set(k, report); return u.toString(); } catch { return ''; }
+  let captureLibrary, openingBug, bugOpener;
+  function loadHtml2Canvas() {
+    if (window.html2canvas) return Promise.resolve(window.html2canvas);
+    if (!captureLibrary) captureLibrary = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'js/vendor/html2canvas.min.js';
+      script.onload = () => resolve(window.html2canvas);
+      script.onerror = () => { script.remove(); captureLibrary = null; reject(new Error('Screenshot library unavailable')); };
+      document.head.append(script);
+    });
+    return captureLibrary;
   }
-  function openBug() {
-    closeBug();
-    const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.id = 'bugbg';
-    const sends = !!BUG_FORM;
-    bg.innerHTML = `<div class="modal bugbox" role="dialog" aria-modal="true" aria-labelledby="bugh"><h2 id="bugh">Report a bug</h2>
-      <p class="bugsub">Say what happened and what you expected. The game adds the decks, turn and last few moves for you.</p>
-      <textarea id="bugText" rows="6" maxlength="1200" placeholder="Example: I attacked the blue player with two creatures and the game would not let me."></textarea>
-      <details class="bugctx"><summary>What gets sent with it</summary><pre>${esc(bugContext())}</pre></details>
-      <div class="row-btns"><button class="btn" id="bugNo">Cancel</button>${sends ? '<a class="btn main" id="bugGo" target="_blank" rel="noopener" href="#">Send report</a>' : '<button class="btn main" id="bugGo">Copy report</button>'}</div>
-      <p class="bugsub" id="bugMsg">${sends ? 'Send opens a short form in a new tab with your report filled in. Submit it there.' : 'Copies your report so you can paste it to the game owner.'}</p></div>`;
-    document.body.appendChild(bg);
-    const ta = $('#bugText', bg), go = $('#bugGo', bg), msg = $('#bugMsg', bg);
-    const sync = () => { const ok = ta.value.trim().length >= 3; go.classList.toggle('off', !ok); if (sends) go.href = ok ? bugLink(bugReport(ta.value)) : '#'; };
-    ta.oninput = sync; sync(); ta.focus();
-    $('#bugNo', bg).onclick = closeBug;
-    bg.onclick = e => { if (e.target === bg) closeBug(); };
-    go.onclick = e => {
-      if (ta.value.trim().length < 3) { e.preventDefault(); msg.textContent = 'Write a few words about the bug first.'; ta.focus(); return; }
-      if (sends) { setTimeout(() => { msg.textContent = 'Thanks! Finish by pressing Submit on the form.'; }, 50); return; }
-      const report = bugReport(ta.value);
-      const done = () => { msg.textContent = 'Copied. Paste it to the game owner. Thanks!'; };
-      const fallback = () => { ta.value = report; ta.select(); msg.textContent = 'Copying is blocked here: the full report is selected above, so press Ctrl+C (or long-press and Copy).'; };
-      try { navigator.clipboard.writeText(report).then(done, fallback); } catch { fallback(); }
+  function resizedShot(source, width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width));
+    canvas.height = Math.max(1, Math.round(height));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+  async function captureBugShot() {
+    try {
+      const capture = await loadHtml2Canvas();
+      const shot = await capture(document.body, {
+        scale: 1, useCORS: true, logging: false, backgroundColor: '#12141c',
+        ignoreElements: el => el && el.id === 'bugbg',
+        onclone(doc) {
+          // html2canvas 1.4 cannot parse the computed color() values from color-mix().
+          const style = doc.createElement('style');
+          style.textContent = `.board { background: linear-gradient(#232733, #171a23 50%, #232733) }
+            .deck span.deckcol { color: var(--deck) } .pack { border-color: var(--deck) }
+            .avatar .face, .pane.act, .pane.aim { box-shadow: none }
+            .pane { background: #20242f } .pane.act { border-color: var(--seat) }
+            .bugbtn { border-color: var(--attack) } [style*="color-mix"] { background: var(--panel) !important }`;
+          doc.head.append(style);
+        }
+      });
+      return shot.width <= 1600 ? shot : resizedShot(shot, 1600, shot.height * 1600 / shot.width);
+    } catch { return null; }
+  }
+  function drawBugMark(ctx, mark) {
+    const { x, y, w, h } = mark;
+    if (mark.type === 'box') {
+      ctx.strokeStyle = '#ff4d4d';
+      ctx.lineWidth = Math.max(3, Math.round(ctx.canvas.width / 260));
+      ctx.strokeRect(x, y, w, h);
+      return;
+    }
+    const block = Math.max(8, Math.round(ctx.canvas.width / 80));
+    const tile = document.createElement('canvas');
+    tile.width = Math.max(1, Math.round(w / block));
+    tile.height = Math.max(1, Math.round(h / block));
+    tile.getContext('2d').drawImage(ctx.canvas, x, y, w, h, 0, 0, tile.width, tile.height);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tile, x, y, w, h);
+    ctx.restore();
+  }
+  function encodeBugShot(canvas) {
+    let image = canvas;
+    for (;;) {
+      for (const quality of [0.75, 0.6, 0.45]) {
+        const shot = image.toDataURL('image/jpeg', quality);
+        if (!shot.startsWith('data:image/jpeg;base64,')) throw new Error('Remove the screenshot or try Retake.');
+        if (shot.length - 'data:image/jpeg;base64,'.length <= 2000000) return { shot, image };
+      }
+      image = resizedShot(image, image.width * 0.75, image.height * 0.75);
+    }
+  }
+  const bugSnapshot = () => window.BugCap?.snapshot() || { console: [], requests: [], clicks: [] };
+  function bugSummary(snap) {
+    const count = (n, name) => n + ' ' + name + (n === 1 ? '' : 's');
+    return `Also sent: this page's address, the game state, ${count(snap.console.length, 'console error')}, ${count(snap.requests.length, 'failed request')} and ${count(snap.clicks.length, 'recent click')}.`;
+  }
+  async function openBug() {
+    if (openingBug || $('#bugbg')) return;
+    const bg = document.createElement('div');
+    openingBug = bg;
+    bugOpener = document.activeElement;
+    let source = await captureBugShot();
+    if (openingBug !== bg) return;
+    openingBug = null;
+    bg.id = 'bugbg';
+    bg.innerHTML = `<section class="bugbox" role="dialog" aria-modal="true" aria-labelledby="bugh">
+      <header class="bughead"><h2 id="bugh">Report a bug</h2><button id="bugClose" aria-label="Close">×</button></header>
+      <label>What went wrong? What did you expect?
+        <textarea id="bugText" maxlength="2000" rows="5" placeholder="Example: I clicked Attack and nothing happened."></textarea></label>
+      <div class="bugcard">
+        <div class="bugframe"><canvas aria-label="Screenshot for annotation"></canvas><p id="bugEmpty"></p></div>
+        <div class="bugtools"><div class="buggroup"><button id="bugBox" aria-pressed="true">Box</button><button id="bugBlur" aria-pressed="false">Blur</button><button id="bugUndo">Undo</button></div>
+        <div class="buggroup"><button id="bugRetake">Retake</button><button id="bugRemove">Remove</button></div></div>
+        <p>Drag on the screenshot. Box points at the problem; Blur hides private data.</p>
+      </div>
+      <p id="bugMeta"></p>
+      <div class="bugactions"><button id="bugCopy" hidden>Copy report</button><button id="bugNo">Cancel</button><button id="bugGo">Send</button></div>
+      <p id="bugMsg" role="status"></p><textarea id="bugManual" aria-label="Full report to copy" readonly hidden></textarea></section>`;
+    document.body.append(bg);
+    const find = selector => $(selector, bg);
+    const canvas = find('canvas'), ctx = canvas.getContext('2d'), marks = [];
+    const undo = find('#bugUndo'), box = find('#bugBox'), blur = find('#bugBlur');
+    const empty = find('#bugEmpty'), remove = find('#bugRemove'), retake = find('#bugRetake');
+    const input = find('#bugText'), go = find('#bugGo'), copy = find('#bugCopy'), msg = find('#bugMsg');
+    const unavailable = 'Screenshot unavailable — you can still send the report or try Retake.';
+    let tool = 'box', drag = null, locked = false, failedReport;
+    function redraw(preview) {
+      undo.disabled = locked || !marks.length;
+      if (!source) return;
+      ctx.drawImage(source, 0, 0);
+      for (const mark of marks) drawBugMark(ctx, mark);
+      if (preview) drawBugMark(ctx, preview);
+    }
+    function resetShot(note) {
+      marks.length = 0;
+      drag = null;
+      canvas.hidden = !source;
+      empty.hidden = !!source;
+      empty.textContent = note;
+      box.disabled = blur.disabled = remove.disabled = !source;
+      if (source) { canvas.width = source.width; canvas.height = source.height; }
+      redraw();
+    }
+    function choose(type) {
+      tool = type;
+      box.setAttribute('aria-pressed', String(type === 'box'));
+      blur.setAttribute('aria-pressed', String(type === 'blur'));
+    }
+    function point(e) {
+      const r = canvas.getBoundingClientRect();
+      const coord = (pos, start, size, pixels) => Math.round(Math.max(0, Math.min(1, (pos - start) / size)) * pixels);
+      return { x: coord(e.clientX, r.left, r.width, canvas.width), y: coord(e.clientY, r.top, r.height, canvas.height) };
+    }
+    function rectangle(e) {
+      const { x, y } = point(e), w = Math.abs(x - drag.x), h = Math.abs(y - drag.y);
+      if (!w || !h || (w < 4 && h < 4)) return null;
+      return { type: tool, x: Math.min(x, drag.x), y: Math.min(y, drag.y), w, h };
+    }
+    canvas.onpointerdown = e => {
+      if (drag || locked || e.button !== 0) return;
+      drag = { ...point(e), id: e.pointerId };
+      canvas.setPointerCapture(e.pointerId);
     };
+    canvas.onpointermove = e => { if (drag?.id === e.pointerId) redraw(rectangle(e)); };
+    canvas.onpointerup = e => {
+      if (drag?.id !== e.pointerId) return;
+      const mark = rectangle(e);
+      if (mark) marks.push(mark);
+      drag = null;
+      redraw();
+    };
+    canvas.onlostpointercapture = canvas.onpointercancel = e => {
+      if (drag?.id === e.pointerId) { drag = null; redraw(); }
+    };
+    box.onclick = () => choose('box');
+    blur.onclick = () => choose('blur');
+    undo.onclick = () => { marks.pop(); redraw(); };
+    remove.onclick = () => { source = null; resetShot('Screenshot removed.'); };
+    retake.onclick = async () => {
+      bg.style.visibility = 'hidden';
+      try {
+        await new Promise(requestAnimationFrame);
+        source = await captureBugShot();
+        resetShot(unavailable);
+      } finally { bg.style.visibility = ''; retake.focus(); }
+    };
+    resetShot(unavailable);
+    find('#bugMeta').textContent = bugSummary(bugSnapshot());
+    find('#bugClose').onclick = find('#bugNo').onclick = closeBug;
+    bg.onclick = e => { if (e.target === bg) closeBug(); };
+    bg.onkeydown = e => {
+      if (e.key !== 'Tab') return;
+      const controls = [...bg.querySelectorAll('button:enabled, textarea:enabled')].filter(el => !el.hidden);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    copy.onclick = async () => {
+      const report = [input.value.trim(), failedReport.context, JSON.stringify(failedReport.console), JSON.stringify(failedReport.requests)].join('\n\n');
+      try { await navigator.clipboard.writeText(report); msg.textContent = 'Report copied.'; }
+      catch {
+        const manual = find('#bugManual');
+        manual.hidden = false; manual.value = report; manual.focus(); manual.select();
+        msg.textContent = 'Press Ctrl+C or long-press and choose Copy.';
+      }
+    };
+    function lock(value) {
+      locked = value;
+      input.readOnly = value;
+      go.disabled = retake.disabled = value;
+      box.disabled = blur.disabled = remove.disabled = value || !source;
+      undo.disabled = value || !marks.length;
+    }
+    go.onclick = async () => {
+      const text = input.value.trim();
+      if (text.length < 3) { msg.textContent = 'Write at least three characters about the bug.'; input.focus(); return; }
+      lock(true);
+      drag = null;
+      copy.hidden = find('#bugManual').hidden = true;
+      msg.className = '';
+      msg.textContent = 'Sending…';
+      const snap = bugSnapshot();
+      const body = { text, page: location.href.slice(0, 500), ua: navigator.userAgent.slice(0, 400), build: BUILD.slice(0, 40),
+        context: bugContext().slice(0, 6000), console: snap.console.slice(-30), requests: snap.requests.slice(-20),
+        clicks: snap.clicks.slice(-20), boxes: [], shot: null };
+      find('#bugMeta').textContent = bugSummary(snap);
+      try {
+        if (source) {
+          redraw();
+          const { shot, image } = encodeBugShot(canvas);
+          body.shot = shot;
+          const sx = image.width / source.width, sy = image.height / source.height;
+          body.boxes = marks.filter(m => m.type === 'box').slice(0, 20).map(m => ({
+            x: Math.round(m.x * sx), y: Math.round(m.y * sy), w: Math.round(m.w * sx), h: Math.round(m.h * sy)
+          }));
+        }
+        const res = await fetch(BUG_API + '/bugs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        msg.className = 'sent';
+        msg.textContent = 'Sent. Thanks!';
+        setTimeout(() => { if (bg.isConnected) closeBug(); }, 1500);
+      } catch (error) {
+        failedReport = body;
+        lock(false);
+        copy.hidden = false;
+        msg.className = 'error';
+        msg.textContent = 'Could not send. ' + (error instanceof TypeError || !navigator.onLine ? 'Check your connection and retry.' : error.message);
+      }
+    };
+    input.focus();
   }
-  function closeBug() { const b = $('#bugbg'); if (b) b.remove(); }
+  function closeBug() {
+    openingBug = null;
+    $('#bugbg')?.remove();
+    bugOpener?.focus();
+    bugOpener = null;
+  }
   // ---------- Four players ----------
   // The opponent my attackers go to: the one I clicked this turn, else the next one in turn order.
   function focusPid() {
@@ -2106,9 +2309,9 @@
     chord.other = true;
     if (e.repeat) return;
     if (e.key === 'Escape') {
+      if ($('#bugbg') || openingBug) { closeBug(); return; }
       if ($('#zoom.touch')) { hideZoom(); return; }
       if ($('#pop')) { closePop(); return; }
-      if ($('#bugbg')) { closeBug(); return; }
       const m = $('#mbg');
       if (m) { if (!m.dataset.choice) closeModal(); return; }
       if (S.screen === 'game' && G.g && !G.g.over && G.passMode) { G.passMode = null; render(); }
