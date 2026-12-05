@@ -59,12 +59,18 @@
     if (pick[0]) { g.move(pick[0], 'exile', { fromLib: true }); src.hidden = pick[0].id; }
     if (!p.physical) { const rest = p.lib.slice(0, top.length - 1); p.lib.splice(0, rest.length); p.lib.push(...g.shuffle(rest)); } else g.tell(c.controller, 'Put the rest on the bottom in a random order.');
   } });
-  const playHidden = (mana, cond) => ({ mana, tap: true, text: 'Play the hidden card', cond: (g, s, pid) => s.hidden && cond(g, s, pid), *run(g, c) {
+  const playHidden = (mana, cond) => ({ mana, tap: true, text: 'Play the hidden card', cond: (g, s, pid) => s.hidden && (!(g.cfg.v >= 5) || g.obj(s.hidden)?.zone === 'exile') && cond(g, s, pid), *run(g, c) {
     const card = g.obj(c.src.hidden); if (!card || card.zone !== 'exile') return;
-    c.src.hidden = null;
+    if (!(g.cfg.v >= 5)) {
+      c.src.hidden = null;
+      if (!(yield* g.may(c.controller, `Play ${card.name} without paying its mana cost?`, { ai: 'yes', card: card.id }))) return;
+      if (card.def.types.includes('Land')) yield* g.enterBF(card, c.controller);
+      else yield* g.castFree(c.controller, card);
+      return;
+    }
     if (!(yield* g.may(c.controller, `Play ${card.name} without paying its mana cost?`, { ai: 'yes', card: card.id }))) return;
-    if (card.def.types.includes('Land')) yield* g.enterBF(card, c.controller);
-    else yield* g.castFree(c.controller, card);
+    if (card.def.types.includes('Land')) { yield* g.enterBF(card, c.controller); if (card.zone !== 'exile') c.src.hidden = null; }
+    else if (yield* g.castFree(c.controller, card)) c.src.hidden = null;
   }, ai: () => 8 });
   const reviveFilter = (g, o) => o.def.types.includes('Creature');
   const greatest = (g, list) => { let m = -Infinity; for (const o of list) m = Math.max(m, g.pow(o)); return list.filter(o => g.pow(o) === m); };
@@ -155,10 +161,10 @@
     const land = p.lib[i]; const rest = p.lib.splice(0, i); p.lib.push(...g.shuffle(rest));
     yield* g.enterBF(land, pid, { tapped: true });
   })] };
-  S['Collective Resistance'] = { spell: { modes: [{ text: 'Destroy target artifact', targets: [T.artifact], *run(g, c) { const o = c.t.find(x => x && !g.isPlayer(x) && g.isT(x, 'Artifact')); g.destroy(o); } }, { text: 'Destroy target enchantment', targets: [T.enchantment], *run(g, c) { const o = c.t.find(x => x && !g.isPlayer(x) && g.isT(x, 'Enchantment')); g.destroy(o); } }, { text: 'Target creature gains hexproof and indestructible', targets: [{ ...T.myCreature, ai: 'good' }], *run(g, c) { const o = c.t.find(x => x && !g.isPlayer(x) && g.isCreature(x) && x.controller === c.controller); if (o) g.grant(o, ['Hexproof', 'Indestructible']); } }], aiMode: 'first' } };
+  S['Collective Resistance'] = { spell: { modes: [{ text: 'Destroy target artifact', targets: [T.artifact], *run(g, c) { const o = g.cfg.v >= 5 ? c.t[0] : c.t.find(x => x && !g.isPlayer(x) && g.isT(x, 'Artifact')); g.destroy(o); } }, { text: 'Destroy target enchantment', targets: [T.enchantment], *run(g, c) { const o = g.cfg.v >= 5 ? c.t[0] : c.t.find(x => x && !g.isPlayer(x) && g.isT(x, 'Enchantment')); g.destroy(o); } }, { text: 'Target creature gains hexproof and indestructible', targets: [{ ...T.myCreature, ai: 'good' }], *run(g, c) { const o = g.cfg.v >= 5 ? c.t[0] : c.t.find(x => x && !g.isPlayer(x) && g.isCreature(x) && x.controller === c.controller); if (o) g.grant(o, ['Hexproof', 'Indestructible']); } }], aiMode: 'first' } };
   S['Colossal Majesty'] = { triggers: [upkeep(function* (g, c) { g.draw(c.controller); }, { cond: (g, s) => g.hasPower4(s.controller) })] };
   S["Commander's Sphere"] = { abilities: [sacDraw('')] };
-  S['Consumed by Greed'] = { spell: { targets: [T.opponent, { ...T.gyCreature, opt: true }], *run(g, c) {
+  S['Consumed by Greed'] = { spell: { targets: [T.opponent, { ...T.gyCreature, opt: true, when: (g, c) => !(g.cfg.v >= 5) || !!c.gift }], *run(g, c) {
     const opp = c.t[0]; if (opp) { const list = greatest(g, g.creatures(opp.id)); const pick = yield* g.chooseObjs(opp.id, list, 'Sacrifice a creature with the greatest power.', 1, 1, { ai: 'sacrifice' }); if (pick[0]) g.sacrifice(pick[0]); }
     if (c.gift && c.t[1]) g.move(c.t[1], 'hand');
   }, aiGift: 'no' } };
@@ -203,7 +209,8 @@
   S['Dragonstorm Globe'] = { entersCounters: (g, s, o) => (o.controller === s.controller && dragon(g, o) ? 1 : 0) };
   S['Drakuseth, Maw of Flames'] = { triggers: [attacks(function* (g, c) { const s = c.src; g.batch(() => { g.dmg(s, c.t[0], 4); g.dmg(s, c.t[1], 3); g.dmg(s, c.t[2], 3); }); }, { targets: [{ ...T.any, text: '4 damage to any target.' }, { ...T.any, text: '3 damage to another target.', opt: true, distinct: true }, { ...T.any, text: '3 damage to another target.', opt: true, distinct: true }] })] };
   S['Dungrove Elder'] = { cda: (g, o) => { const n = g.controlsSubLand(o.controller, 'Forest'); return [n, n]; } };
-  S['Duplicant'] = { cda: (g, o) => { const x = o.imprint && g.obj(o.imprint); return x && x.def.types.includes('Creature') ? [+(x.def.p) || 0, +(x.def.t) || 0] : [2, 4]; }, statics: [{ f: self, sub: (g, o) => { const x = o.imprint && g.obj(o.imprint); return x ? x.def.subs : []; } }], triggers: [etb(function* (g, c) { const o = c.t[0]; if (o && (yield* g.may(c.controller, `Exile ${o.name} with Duplicant?`, { ai: 'yes' }))) { c.src.imprint = o.id; g.exile(o); g.touch(); } }, { targets: [{ text: 'You may exile target nontoken creature.', f: (g, o) => isC(g, o) && !o.token, ai: 'bad', opt: true }] })] };
+  const imprinted = (g, o) => { const x = o.imprint && g.obj(o.imprint); return x && (!(g.cfg.v >= 5) || (x.zone === 'exile' && (o.imprintZcc === undefined || x.zcc === o.imprintZcc))) ? x : null; };
+  S['Duplicant'] = { cda: (g, o) => { const x = imprinted(g, o); return x && x.def.types.includes('Creature') ? [+(x.def.p) || 0, +(x.def.t) || 0] : [2, 4]; }, statics: [{ f: self, sub: (g, o) => { const x = imprinted(g, o); return x && (!(g.cfg.v >= 5) || x.def.types.includes('Creature')) ? x.def.subs : []; } }], triggers: [etb(function* (g, c) { const o = c.t[0]; if (o && (yield* g.may(c.controller, `Exile ${o.name} with Duplicant?`, { ai: 'yes' }))) { g.exile(o); if (!(g.cfg.v >= 5) || c.src.zone === 'bf') { c.src.imprint = o.id; c.src.imprintZcc = o.zcc; } g.touch(); } }, { targets: [{ text: 'You may exile target nontoken creature.', f: (g, o) => isC(g, o) && !o.token, ai: 'bad', opt: true }] })] };
   S['Elder Gargaroth'] = { triggers: (() => {
     const run = function* (g, c) {
       const a = yield* g.choose(c.controller, 'Elder Gargaroth: choose one.', [{ label: 'Create a 3/3 Beast' }, { label: 'Gain 3 life' }, { label: 'Draw a card' }], 1, 1, { force: true, ai: 'first' });

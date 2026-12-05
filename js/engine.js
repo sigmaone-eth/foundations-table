@@ -248,12 +248,14 @@
       const bent = from === 'bf' && o.earthbent && !o.token && (to === 'gy' || to === 'exile') ? lki.controller : null;
       if (from === 'bf') this.players[lki.controller].leftTurn = this.turnNo;
       o.lastAttached = o.attachedTo; o.earthbent = false; o.exhausted = false; o.exileAlt = null; o.moonForm = false; o.permCreature = false; o.permStrike = false;
+      if (this.cfg.v >= 5) { o.imprint = null; o.imprintZcc = null; o.librarianUsed = false; }
       // "Until end of turn, it gains: when this creature dies, ..." (Fake Your Own Death, Undying Malice).
       if (from === 'bf' && to === 'gy' && o.onDie && o.onDie.turn === this.turnNo) { const f = o.onDie; o.onDie = null; this.pending.push({ trig: { text: f.text, *run(g) { yield* f.run(g, o); } }, src: o, ev: {}, controller: f.pid }); }
       if (from === 'bf' && to === 'gy' && o.fissure !== undefined && o.fissureTurn === this.turnNo) { const pid = o.fissure; o.fissure = undefined; this.pending.push({ trig: { text: 'Fatal Fissure', *run(g) { yield* g.earthbend(pid, 4); } }, src: o, ev: {}, controller: pid }); }
       this.removeFromZone(o);
       this.physCount(o, from, to, opts);
       o.zone = to; o.movedTurn = this.turnNo; o.zcc++; o.tapped = false; o.damage = 0; o.dtDamage = false; o.counters = {}; o.attachedTo = null; o.sick = false; o.copyDef = null; o.copyTemp = false; o.chosen = null; o.castInfo = opts.castInfo || null; o.playBy = null; o._lost = false;
+      if (this.cfg.v >= 5 && this.players[o.owner].physical) o._physDest = to;
       if (o.token && to !== 'bf') { o.zone = 'none'; }
       else if (to === 'lib') { const a = this.players[o.owner].lib; if (!this.players[o.owner].physical) { if (opts.bottom) a.push(o); else if (opts.third) a.splice(Math.min(2, a.length), 0, o); else a.unshift(o); } else { o.zone = 'hand'; a.length; this.players[o.owner].hand.push(o); } }
       else if (to === 'bf') { this.bf.push(o); }
@@ -331,7 +333,12 @@
     }
     removeCounter(o, type, n = 1) { o.counters[type] = Math.max(0, (o.counters[type] || 0) - n); this.touch(); }
     tap(o) { if (!o.tapped) { o.tapped = true; this.touch(); this.fx('tap', { id: o.id }); this.emit('tapped', { obj: o }); return true; } return false; }
-    untap(o) { if (o.tapped) { o.tapped = false; this.touch(); this.fx('untap', { id: o.id }); this.emit('untapped', { obj: o }); } }
+    untap(o) {
+      if (!o.tapped) return;
+      // CR 122.1d: an effect that would untap a permanent with a stun counter removes one instead.
+      if (this.cfg.v >= 5 && o.counters.stun > 0) { o.counters.stun--; this.touch(); return; }
+      o.tapped = false; this.touch(); this.fx('untap', { id: o.id }); this.emit('untapped', { obj: o });
+    }
     // Avatar mechanics. Each is the rule as printed; only cards from that set call them.
     airbend(o) { if (!o || o.zone !== 'bf') return; const owner = o.owner, token = o.token; this.say(`${o.name} is airbent.`); this.move(o, 'exile'); if (!token) { o.exileAlt = { pid: owner, cost: parseCost('{2}') }; this.touch(); } }
     firebend(pid, n) { if (n <= 0) return; const p = this.players[pid]; p.pool.R += n; p.keepR = (p.keepR || 0) + n; this.touch(); this.say(`${p.name} firebends for ${n} red mana.`); }
@@ -438,12 +445,34 @@
       this.emit('etb', { obj: o, controller: pid, viaLand: v.types.has('Land') });
       return o;
     }
+    auraLegal(o, pid) {
+      const d = o.def;
+      if (/^Enchant creature$/m.test(d.text || '')) return this.bf.filter(x => x !== o && this.isCreature(x));
+      const spec = d.spell && d.spell.targets && d.spell.targets[0];
+      if (!spec) return [];
+      const c = { controller: pid, src: o, t: [] };
+      return this.bf.filter(x => x !== o && (!spec.f || spec.f(this, x, c)));
+    }
     *enterBF(o, pid, opts = {}) {
       const d = o.def;
       const from = o.zone;
+      let attachTo = null;
+      // CR 303.4f: an Aura put onto the battlefield without being cast attaches to a chosen legal object (doesn't target); if none, it stays in its old zone.
+      if (this.cfg.v >= 5 && d.subs && d.subs.includes('Aura') && !(opts.castInfo && opts.castInfo.isSpell) && !opts.attach) {
+        const list = this.auraLegal(o, pid);
+        if (!list.length) return null;
+        const spec = d.spell && d.spell.targets && d.spell.targets[0];
+        const good = spec && (spec.ai === 'good' || spec.ai === 'goodMany');
+        const ordered = list.slice().sort((a, b) => ((b.controller === pid) - (a.controller === pid)) * (good ? 1 : -1));
+        const pick = yield* this.chooseObjs(pid, ordered, `Attach ${o.name} to which permanent?`, 1, 1, { ai: 'first', card: o.id });
+        attachTo = pick[0];
+        if (!attachTo) return null;
+      }
       this.removeFromZone(o); this.physCount(o, from, 'bf', opts);
       o.zcc++; o.zone = 'limbo'; o.castInfo = opts.castInfo || o.castInfo || null;
       o.counters = {}; o.damage = 0; o.dtDamage = false; o.attachedTo = null; o.chosen = null; o.controller = pid;
+      if (this.cfg.v >= 5) { o.imprint = null; o.imprintZcc = null; o.librarianUsed = false; }
+      if (attachTo) { o.attachedTo = attachTo.id; o.attachZcc = attachTo.zcc; }
       if (d.asEnters) yield* d.asEnters(this, o, pid);
       const tapped = opts.tapped || (d.entersTapped === true) || (typeof d.entersTappedIf === 'function' && d.entersTappedIf(this, o, pid));
       this.say(`${o.name} enters the battlefield.`, 'etb');
@@ -552,11 +581,31 @@
       this.shuffleLib(pid);
       return c;
     }
+    *orderTop(pid, keep, verb) {
+      const ordered = [], rem = keep.slice();
+      while (rem.length > 1) {
+        const one = yield* this.pickCards(pid, rem, ordered.length ? `${verb}: which card goes next from the top?` : `${verb}: which card goes on top of your library?`, 1, 1, { ai: 'best' });
+        const c = one[0] || rem[0];
+        ordered.push(c); rem.splice(rem.indexOf(c), 1);
+      }
+      ordered.push(...rem);
+      return ordered;
+    }
     *scry(pid, n) {
       this.commitSeq++;
       const p = this.players[pid];
       if (p.physical) { this.tell(pid, `Scry ${n}: look at the top ${n > 1 ? n + ' cards' : 'card'} of your deck and sort as you like.`); return; }
-      for (const c of p.lib.slice(0, n)) {
+      const top = p.lib.slice(0, n);
+      if (this.cfg.v >= 5 && top.length > 1) {
+        const bot = [...new Set(yield* this.pickCards(pid, top, `Scry ${top.length}: pick cards to put on the bottom of your library. The rest stay on top.`, 0, top.length, { ai: 'rummageMany' }))];
+        const botSet = new Set(bot), keep = top.filter(c => !botSet.has(c));
+        const ordered = keep.length > 1 ? yield* this.orderTop(pid, keep, 'Scry') : keep;
+        p.lib.splice(0, top.length, ...ordered);
+        p.lib.push(...bot);
+        this.touch();
+        return;
+      }
+      for (const c of top) {
         const a = yield* this.choose(pid, `Scry: keep ${c.name} on top?`, [{ label: 'Keep on top', value: 'top', card: c }, { label: 'Put on bottom', value: 'bot', card: c }], 1, 1, { ai: 'scry', card: c });
         if (a[0] === 1) { p.lib.splice(p.lib.indexOf(c), 1); p.lib.push(c); }
       }
@@ -565,11 +614,27 @@
       this.commitSeq++;
       const p = this.players[pid];
       if (p.physical) {
+        if (this.cfg.v >= 5 && n > 1) {
+          const k = Math.min(n, p.physLib); if (k <= 0) return;
+          const cs = [...new Set(yield* this.pickCards(pid, p.hand, `Surveil ${n}: look at the top ${k} cards of your deck. Pick any you put into your graveyard, or none to keep them.`, 0, k))];
+          for (const x of cs) this.move(x, 'gy', { fromLib: true });
+          return;
+        }
         const c = yield* this.pickCards(pid, p.hand, `Surveil ${n}: look at the top card of your deck. If you put it into your graveyard, pick it. Pick none to keep it.`, 0, 1);
         if (c[0]) this.move(c[0], 'gy', { fromLib: true });
         return;
       }
-      for (const c of p.lib.slice(0, n)) {
+      const top = p.lib.slice(0, n);
+      if (this.cfg.v >= 5 && top.length > 1) {
+        const gy = [...new Set(yield* this.pickCards(pid, top, `Surveil ${top.length}: pick cards to put into your graveyard. The rest stay on top.`, 0, top.length, { ai: 'rummageMany' }))];
+        const gySet = new Set(gy), keep = top.filter(c => !gySet.has(c));
+        const ordered = keep.length > 1 ? yield* this.orderTop(pid, keep, 'Surveil') : keep;
+        p.lib.splice(0, top.length, ...ordered, ...gy);
+        for (const c of gy) this.move(c, 'gy');
+        this.touch();
+        return;
+      }
+      for (const c of top) {
         const a = yield* this.choose(pid, `Surveil: ${c.name}`, [{ label: 'Keep on top', card: c }, { label: 'Put in graveyard', card: c }], 1, 1, { ai: 'scry', card: c });
         if (a[0] === 1) this.move(c, 'gy');
       }
@@ -607,7 +672,12 @@
     *chooseType(pid, prompt) {
       const counts = {};
       for (const c of [...this.players[pid].lib, ...this.players[pid].hand, ...this.players[pid].command, ...this.bf.filter(o => o.controller === pid)]) if ((c.def.types || []).includes('Creature')) for (const s of c.def.subs) counts[s] = (counts[s] || 0) + 1;
-      const types = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 10);
+      let types = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+      if (this.cfg.v >= 5) {
+        const all = new Set();
+        for (const o of this.objs.values()) if ((o.def.types || []).includes('Creature') || (o.def.types || []).includes('Kindred')) for (const s of o.def.subs || []) all.add(s);
+        types = types.concat([...all].filter(s => !(s in counts)).sort());
+      } else types = types.slice(0, 10);
       if (!types.length) types.push('Zombie');
       const a = yield* this.choose(pid, prompt, types.map(t => ({ label: t })), 1, 1, { force: true, ai: 'first' });
       return types[a[0]];
@@ -1231,7 +1301,9 @@
         if (d.escalate) { min = 1; max = sp.modes.length; while (max > 1 && !this.canPay(pid, this.spellCost(pid, card, { ...c, escalations: max - 1 }), this.payCtx(card))) max--; }
         const avail = d.escalate ? legal.filter(() => true) : legal;
         const a = yield* this.choose(pid, `Choose mode for ${card.name}.`, avail.map(i => ({ label: sp.modes[i].text })), Math.min(min, avail.length), Math.min(max, avail.length), { force: true, ai: 'modes', modes: avail.map(i => sp.modes[i]), card: card.id });
-        runModes = a.map(i => sp.modes[avail[i]]);
+        // CR 700.2: chosen modes are processed in printed order regardless of click order.
+        const picked = this.cfg.v >= 5 ? [...new Set(a)].sort((x, y) => x - y) : a;
+        runModes = picked.map(i => sp.modes[avail[i]]);
         specs = runModes.flatMap(m => m.targets || []);
         c.modes = runModes;
         if (d.escalate) c.escalations = Math.max(0, runModes.length - 1);
@@ -1323,7 +1395,17 @@
           yield* this.enterBF(card, c.controller, { castInfo: c, counters: d.xCounters ? c.x : 0 });
           if (d.subs.includes('Aura')) yield* this.attachOnEnter(card, c.controller);
         } else {
-          if (c.modes) for (const m of c.modes) { if (m.run) { c.m = m; yield* m.run(this, c); } }
+          if (c.modes) {
+            if (this.cfg.v >= 5) {
+              const allT = c.t; let off = 0;
+              for (const m of c.modes) {
+                const n = (m.targets || []).length;
+                c.t = allT.slice(off, off + n); off += n;
+                if (m.run) { c.m = m; yield* m.run(this, c); }
+              }
+              c.t = allT;
+            } else for (const m of c.modes) { if (m.run) { c.m = m; yield* m.run(this, c); } }
+          }
           else if (sp.run) yield* sp.run(this, c);
           if (card.zone === 'stack') { card.zone = 'limbo'; this.move(card, c.flashback ? 'exile' : 'gy'); }
         }
@@ -1524,11 +1606,19 @@
       // library (CR 903.9b); a draw doesn't change zcc, so drawing a commander that stayed in the library asks nothing.
       for (const p of this.players) {
         const cmd = this.obj(p.commanderId);
-        const toHandLib = this.cfg.v >= 4 && !p.physical && !p.out && cmd && (cmd.zone === 'hand' || cmd.zone === 'lib');
+        const toHandLib = this.cfg.v >= 4 && (this.cfg.v >= 5 || !p.physical) && !p.out && cmd && (cmd.zone === 'hand' || cmd.zone === 'lib');
         if (cmd && (cmd.zone === 'gy' || cmd.zone === 'exile' || toHandLib) && cmd._askedZcc !== cmd.zcc) {
           cmd._askedZcc = cmd.zcc; acted = true;
-          const yes = yield* this.may(p.id, `Put ${cmd.name} into the command zone${cmd.zone === 'hand' ? ' instead of your hand' : cmd.zone === 'lib' ? ' instead of your library' : ''}?`, { ai: cmd.zone === 'hand' ? 'no' : 'yes', card: cmd.id });
-          if (yes) { this.removeFromZone(cmd); cmd.zone = 'command'; cmd.zcc++; p.command.push(cmd); this.touch(); this.say(`${cmd.name} returns to the command zone.`); }
+          const dest = this.cfg.v >= 5 && p.physical && cmd.zone === 'hand' ? (cmd._physDest || 'hand') : cmd.zone;
+          const yes = yield* this.may(p.id, `Put ${cmd.name} into the command zone${dest === 'hand' ? ' instead of your hand' : dest === 'lib' ? ' instead of your library' : ''}?`, { ai: dest === 'hand' ? 'no' : 'yes', card: cmd.id });
+          if (yes) {
+            this.removeFromZone(cmd);
+            if (this.cfg.v >= 5 && p.physical) {
+              if (dest === 'lib') p.physLib = Math.max(0, p.physLib - 1);
+              else if (dest === 'hand') p.physHand = Math.max(0, p.physHand - 1);
+            }
+            cmd.zone = 'command'; cmd.zcc++; p.command.push(cmd); this.touch(); this.say(`${cmd.name} returns to the command zone.`);
+          }
         }
       }
       if (this.returnQueue && this.returnQueue.length) {
@@ -1599,7 +1689,8 @@
         if (o.controller !== pid) continue;
         const d = this.adef(o);
         d.abilities.forEach((ab, i) => { if (!ab.zone && this.abilityUsable(pid, o, ab)) acts.push({ type: 'ability', id: o.id, ab: i, label: `${ab.text || 'Activate'}`, name: o.name }); });
-        if (d.equip && sorc && this.canPay(pid, d.equip) && this.creatures(pid).length) acts.push({ type: 'equip', id: o.id, label: `Equip ${o.name} ${costStr(d.equip)}`, cost: d.equip });
+        const canEquip = this.cfg.v >= 5 ? this.creatures(pid).some(x => x !== this.attached(o)) : this.creatures(pid).length > 0;
+        if (d.equip && sorc && this.canPay(pid, d.equip) && canEquip) acts.push({ type: 'equip', id: o.id, label: `Equip ${o.name} ${costStr(d.equip)}`, cost: d.equip });
         if (d.crew && !this.isCreature(o)) {
           let pw = 0; for (const x of this.creatures(pid)) if (!x.tapped && x !== o) pw += this.pow(x);
           if (pw >= d.crew) acts.push({ type: 'crew', id: o.id, label: `Crew ${o.name} (${d.crew})` });
@@ -1657,7 +1748,7 @@
         case 'cast': {
           const opt = {};
           if (a.flashback) opt.flashback = true;
-          if (a.fromTop) { opt.fromTop = true; opt.spellHaste = true; }
+          if (a.fromTop) { opt.fromTop = true; if (!(this.cfg.v >= 5) || a.spellHasteTop) opt.spellHaste = true; }
           if (a.altKey) { opt.alt = a.alt; opt.altExtra = o.def.altCost.extra; }
           if (a.altExile) opt.alt = a.alt;
           yield* this.cast(pid, o, opt);
@@ -1673,7 +1764,7 @@
         }
         case 'ability': return yield* this.activate(pid, o, (o.zone === 'bf' ? this.adef(o) : o.def).abilities[a.ab]);
         case 'equip': {
-          const list = this.creatures(pid).filter(x => x.id !== o.attachedTo);
+          const list = this.creatures(pid).filter(x => (this.cfg.v >= 5 ? x !== this.attached(o) : x.id !== o.attachedTo));
           if (!list.length) return;
           const c = { src: o, controller: pid, t: [] };
           const specs = [{ text: `Equip ${o.name} to which creature?`, f: (g, x) => g.isCreature(x) && x.controller === pid, ai: 'equip' }];
@@ -1833,9 +1924,13 @@
         const defIn = x => (Array.isArray(x) && defenders.includes(x[1]) ? x[1] : opp);
         const costOf = list => list.reduce((n, x) => n + (taxBy[defIn(x)] || 0), 0);
         const mana = this.availableMana(pid);
+        const mustIds = must.map(o => o.id);
+        const check = this.cfg.v >= 5
+          ? list => (!costOf(list) || this.canPay(pid, { ...parseCost(''), g: costOf(list) })) && mustIds.every(id => list.some(x => (Array.isArray(x) ? x[0] : x) === id))
+          : list => !costOf(list) || this.canPay(pid, { ...parseCost(''), g: costOf(list) });
         // With several opponents the answer may pair each attacker with the player it attacks: [id, pid].
         // A bare id attacks the default defender, the next opponent in turn order.
-        const ans = yield { kind: 'attackers', player: pid, options: options.map(o => o.id), must: must.map(o => o.id), tax, taxBy, mana, defenders, defender: opp, check: list => !costOf(list) || this.canPay(pid, { ...parseCost(''), g: costOf(list) }) };
+        const ans = yield { kind: 'attackers', player: pid, options: options.map(o => o.id), must: mustIds, tax, taxBy, mana, defenders, defender: opp, check };
         const defOf = {};
         let ids = [];
         for (const x of ans || []) {
@@ -1845,9 +1940,20 @@
         }
         if (anyTax) {
           const cost = () => ids.reduce((n, id) => n + taxBy[defOf[id]], 0);
-          while (ids.length && !this.canPay(pid, { ...parseCost(''), g: cost() })) ids.pop();
+          while (ids.length && !this.canPay(pid, { ...parseCost(''), g: cost() })) {
+            let k = ids.length - 1;
+            if (this.cfg.v >= 5) while (k >= 0 && !(taxBy[defOf[ids[k]]] > 0)) k--;
+            if (k < 0) break;
+            ids.splice(k, 1);
+          }
           if (cost()) this.pay(pid, { ...parseCost(''), g: cost() });
-        } else for (const m of must) if (!ids.includes(m.id)) { ids.push(m.id); defOf[m.id] = opp; }
+        }
+        if (this.cfg.v >= 5) {
+          const freeDef = defenders.find(d => taxBy[d] === 0);
+          if (freeDef !== undefined) for (const m of must) if (!ids.includes(m.id)) { ids.push(m.id); defOf[m.id] = freeDef; }
+        } else if (!anyTax) {
+          for (const m of must) if (!ids.includes(m.id)) { ids.push(m.id); defOf[m.id] = opp; }
+        }
         for (const id of ids) {
           const o = this.obj(id);
           if (!this.has(o, 'Vigilance')) { o.tapped = true; this.fx('tap', { id: o.id }); this.emit('tapped', { obj: o }); }
@@ -2163,7 +2269,7 @@
             this.draw(i, 7);
           }
         }
-        this.players.forEach(p => { p.drewThisTurn = 0; });
+        this.players.forEach(p => { p.drewThisTurn = 0; if (this.cfg.v >= 5) p.stats.drawn = 0; });
         return;
       }
       for (const i of this.apnap()) {

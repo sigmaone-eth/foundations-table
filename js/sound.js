@@ -7,11 +7,14 @@
   function audio() {
     const AC = root.AudioContext || root.webkitAudioContext;
     if (!AC) return null;
-    if (!ctx) { ctx = new AC(); master = ctx.createGain(); master.gain.value = state.volume; master.connect(ctx.destination); }
+    if (!ctx) {
+      try { ctx = new AC(); master = ctx.createGain(); master.gain.value = state.volume; master.connect(ctx.destination); }
+      catch { ctx = null; master = null; return null; }
+    }
     return ctx;
   }
   // Browsers keep audio silent until the first click or key press.
-  function unlock() { const c = audio(); if (c && c.state === 'suspended') c.resume(); }
+  function unlock() { const c = audio(); if (c && c.state === 'suspended') { const p = c.resume(); if (p && p.catch) p.catch(() => {}); } }
   if (root.addEventListener) for (const ev of ['pointerdown', 'keydown']) root.addEventListener(ev, unlock);
 
   function tone(c, freq, dur, { type = 'sine', gain = 0.3, to = null, at = 0 } = {}) {

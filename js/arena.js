@@ -73,7 +73,7 @@
     'Goring Ceratops': { triggers: [attacks(function* (g, c) { g.addTemp(g.creatures(c.controller).filter(o => o !== c.src), { kw: ['Double strike'] }); })] },
     'Pacifism': { spell: { targets: [T.foe] }, statics: [{ f: eq, kw: ['CantAttack', 'CantBlock'] }] },
     'Angelic Reward': { spell: { targets: [T.mine] }, statics: [{ f: eq, pt: [3, 3], kw: ['Flying'] }] },
-    'Tactical Advantage': { spell: { ai: (g, pid) => (g.phase === 'blockers' && g.combat && g.creatures(pid).some(o => g.blocking(o) || (g.attackEntry(o) || {}).blocked) ? 5 : -1), targets: [{ text: 'Choose a blocking or blocked creature you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && (g.blocking(o) || !!(g.attackEntry(o) || {}).blocked), ai: 'good' }], *run(g, c) { g.pump(c.t[0], 2, 2); } } },
+    'Tactical Advantage': { spell: { ai: 'protect', targets: [{ text: 'Choose a blocking or blocked creature you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && (g.blocking(o) || !!(g.attackEntry(o) || {}).blocked), ai: 'good' }], *run(g, c) { g.pump(c.t[0], 2, 2); } } },
     'Confront the Assault': { castIf: (g, card, pid) => !!g.combat && g.combat.attackers.some(e => (e.defender ?? g.opp(g.active)) === pid), spell: { ai: (g, pid) => (g.combat && g.active !== pid ? 6 : -1), *run(g, c) { g.token(c.controller, 'Spirit', 3); } } },
     'Bond of Discipline': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'main1' && g.oppCreatures(pid).length >= 2 ? 7 : -1), *run(g, c) { for (const o of g.oppCreatures(c.controller)) g.tap(o); g.addTemp(g.creatures(c.controller), { kw: ['Lifelink'] }); } } },
   });
@@ -169,7 +169,32 @@
     'Cloudblazer': { triggers: [etb(function* (g, c) { g.gain(c.controller, 2); g.draw(c.controller, 2); })] },
     // An opponent picks a pile; the computer gives you the smaller one.
     'Curator of Destinies': { cantCounter: true, triggers: [etb(function* (g, c) {
-      const pid = c.controller, p = g.players[pid]; if (p.physical) { g.tell(pid, 'Look at your top five cards and split them into two piles.'); return; }
+      const pid = c.controller, p = g.players[pid];
+      if (p.physical) {
+        if (!(g.cfg.v >= 5)) { g.tell(pid, 'Look at your top five cards and split them into two piles.'); return; }
+        const n = Math.min(5, p.physLib, p.hand.length); if (n <= 0) return;
+        const up = [...new Set(yield* g.pickCards(pid, p.hand, `Curator of Destinies: look at the top ${n} cards of your physical library and separate them into a face-up pile and a face-down pile. Select the face-up cards (0 to ${n}).`, 0, n))];
+        const downCount = n - up.length;
+        const opp = yield* g.chooseOpp(pid, 'Which opponent picks the pile?', 'oppStrong');
+        const a = yield* g.choose(opp, `Curator of Destinies: which pile does ${p.name} get? (face up: ${up.map(x => x.name).join(', ') || 'nothing'}; face down: ${downCount} card${downCount === 1 ? '' : 's'})`, [{ label: `Face-up pile (${up.length})` }, { label: `Face-down pile (${downCount})` }], 1, 1, { force: true, ai: up.length <= downCount ? 'first' : 'second' });
+        const keepCount = a[0] === 1 ? downCount : up.length;
+        if (a[0] === 1) {
+          for (const x of up) g.move(x, 'gy', { fromLib: true });
+          p.physLib = Math.max(0, p.physLib - downCount); p.physHand += downCount;
+          g.tell(pid, `${g.players[opp].name} chose the face-down pile: put those ${downCount} card${downCount === 1 ? '' : 's'} into your hand and the face-up pile into your graveyard.`);
+        } else {
+          p.physLib = Math.max(0, p.physLib - up.length); p.physHand += up.length;
+          if (downCount > 0) {
+            const pool = p.hand.filter(x => !up.includes(x));
+            const mill = yield* g.pickCards(pid, pool, `Curator of Destinies: ${g.players[opp].name} chose the face-up pile. Which ${downCount} face-down card${downCount === 1 ? '' : 's'} go to your graveyard?`, downCount, downCount);
+            for (const x of mill) g.move(x, 'gy', { fromLib: true });
+          }
+          g.tell(pid, `${g.players[opp].name} chose the face-up pile: put those ${up.length} card${up.length === 1 ? '' : 's'} into your hand and the face-down pile into your graveyard.`);
+        }
+        g.touch();
+        g.say(`${p.name} puts ${keepCount} card${keepCount === 1 ? '' : 's'} into hand and the rest into the graveyard.`);
+        return;
+      }
       const top = p.lib.slice(0, 5); if (!top.length) return;
       const up = yield* g.pickCards(pid, top, 'Curator of Destinies: pick the cards for the face-up pile. The rest go face down.', 0, top.length, { ai: 'best' });
       const down = top.filter(x => !up.includes(x));
@@ -268,17 +293,25 @@
     'Nessian Hornbeetle': { triggers: [myCombat(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => power4(g, s.controller, s), intervening: true })] },
     'Ruby, Daring Tracker': { triggers: [attacks(function* (g, c) { g.pump(c.src, 2, 2); }, { ifNow: (g, s) => power4(g, s.controller) })] },
     'Spinner of Souls': { triggers: [{ on: 'dies', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && !e.lki.token, *run(g, c) {
-      const pid = c.controller, p = g.players[pid]; if (p.physical || !(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
+      const pid = c.controller, p = g.players[pid];
+      if (p.physical) {
+        if (!(g.cfg.v >= 5) || p.physLib <= 0 || !(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
+        const pick = yield* g.pickCards(pid, p.hand.filter(crC), 'Spinner of Souls: reveal cards from the top of your physical library until a creature card. Which creature card did you put into your hand? Pick none if there were none.', 0, 1);
+        g.tell(pid, 'Put the other revealed cards on the bottom of your library in a random order.');
+        if (pick[0]) { p.physLib = Math.max(0, p.physLib - 1); p.physHand++; g.touch(); g.say(`${p.name} reveals ${pick[0].name} and puts it into hand.`); }
+        return;
+      }
+      if (!(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
       const i = p.lib.findIndex(crC); if (i < 0) return;
       const rest = p.lib.splice(0, i), card = p.lib.shift();
       card.zone = 'hand'; p.hand.push(card); p.lib.push(...g.shuffle(rest)); g.touch();
       g.say(`${p.name} reveals ${card.name} and puts it into hand.`);
     } }] },
     'Vizier of the Menagerie': { topCast: (g, top) => crC(top) },
-    'Bulk Up': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'blockers' && g.combat && g.combat.attackers.some(e => !e.blocked) ? 6 : -1), targets: [T.pump], *run(g, c) { const o = c.t[0]; if (o) g.pump(o, Math.max(0, g.pow(o)), 0); } } },
+    'Bulk Up': { spell: { ai: 'combatTrick', targets: [T.pump], *run(g, c) { const o = c.t[0]; if (o) g.pump(o, Math.max(0, g.pow(o)), 0); } } },
     'Scorching Dragonfire': { spell: { targets: [T.creature], *run(g, c) { const o = c.t[0]; if (o) { o.exileIfDiesTurn = g.turnNo; g.dmg(c.src, o, 3); } } } },
     'Snakeskin Veil': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (o) { g.addCounter(o, '+1/+1'); g.grant(o, ['Hexproof']); } } } },
-    'Bushwhack': { spell: { modes: [{ text: 'Search for a basic land card', *run(g, c) { yield* g.search(c.controller, x => x.def.supers.includes('Basic') && x.def.types.includes('Land'), 'Choose a basic land card.'); } }, { text: 'Your creature fights one you don\'t control', targets: [T.mine, T.foe], *run(g, c) { const [a, b] = c.t.filter(Boolean); if (a && b) g.fight(a, b); } }] } },
+    'Bushwhack': { spell: { ai: 'bushwhack', modes: [{ text: 'Search for a basic land card', ai: 'landSearch', *run(g, c) { yield* g.search(c.controller, x => x.def.supers.includes('Basic') && x.def.types.includes('Land'), 'Choose a basic land card.'); } }, { text: 'Your creature fights one you don\'t control', ai: 'fight', targets: [{ ...T.mine, ai: 'fightMine' }, { ...T.foe, ai: 'fightFoe' }], *run(g, c) { const [a, b] = c.t.filter(Boolean); if (a && b) g.fight(a, b); } }] } },
     'Felling Blow': { spell: { ai: 'bite', targets: [T.mine, T.foe], *run(g, c) { const a = c.t[0]; if (a) g.addCounter(a, '+1/+1'); fightTarget(g, a, c.t[1]); } } },
   });
 
@@ -389,7 +422,7 @@
     'Frenzied Goblin': { triggers: [attacks(function* (g, c) { const o = c.t[0]; const cost = MTG.parseCost('{R}'); if (o && g.canPay(c.controller, cost) && (yield* g.may(c.controller, `Frenzied Goblin: pay {R} so ${o.name} can't block?`, { ai: 'yes' }))) { g.pay(c.controller, cost); g.grant(o, ['CantBlock']); } }, { targets: [opt(T.foe)] })] },
     'Krenko, Mob Boss': { abilities: [{ tap: true, text: 'Create a Goblin for each Goblin', *run(g, c) { g.token(c.controller, 'Goblin', g.count(c.controller, o => isC(g, o) && goblin(g, o))); }, ai: () => 7 }] },
     'Resolute Reinforcements': { triggers: [etb(function* (g, c) { g.token(c.controller, 'Soldier W'); })] },
-    'Goblin Surprise': { spell: { modes: [{ text: 'Creatures you control get +2/+0', *run(g, c) { pumpTeam(g, c.controller, 2, 0); } }, { text: 'Create two 1/1 Goblins', *run(g, c) { g.token(c.controller, 'Goblin', 2); } }] } },
+    'Goblin Surprise': { spell: { ai: 'goblinSurprise', modes: [{ text: 'Creatures you control get +2/+0', ai: 'pumpTeam2', *run(g, c) { pumpTeam(g, c.controller, 2, 0); } }, { text: 'Create two 1/1 Goblins', ai: 'token', *run(g, c) { g.token(c.controller, 'Goblin', 2); } }] } },
     'Dragon Fodder': { spell: { ai: 'token', *run(g, c) { g.token(c.controller, 'Goblin', 2); } } },
     'Heroic Reinforcements': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'main1' ? 7 : -1), *run(g, c) { g.token(c.controller, 'Soldier W', 2); g.addTemp(g.creatures(c.controller), { pt: [1, 1], kw: ['Haste'] }); } } },
     'Release the Dogs': { spell: { ai: 'token', *run(g, c) { g.token(c.controller, 'Dog', 4); } } },

@@ -896,6 +896,7 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   console.log('simulator demos', { demos, errors, cardNotUsed: unused.length, sample: unused.slice(0, 12) });
   check('Simulator: every card plays out without errors', errors === 0 && demos > 400, { demos, errors });
   check('Simulator: nearly every card is actually used in its demo', unused.length <= demos * 0.08, unused.length);
+  check('Simulator: uses current rules version (v5)', globalThis.MTG_RULES_V === 5 && L.cfg('wretched-ranks', 'Swamp', 7).v === 5);
 }
 
 // Sound needs no browser, and reasons match what the engine allows.
@@ -903,6 +904,23 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   const SND = globalThis.MTG_SOUND;
   let threw = false; try { for (const n of SND.names) SND.play(n); SND.play('nothing'); } catch { threw = true; }
   check('Sound: silent and safe without a browser', !threw && SND.names.length >= 10);
+  { // Throwing AudioContext and rejected resume() must not throw or leave unhandled rejections.
+    const src = fs.readFileSync('js/sound.js', 'utf8');
+    let err = false;
+    try {
+      const box1 = { AudioContext: function () { throw new Error('blocked'); } };
+      vm.runInNewContext(src, box1);
+      box1.MTG_SOUND.play('cast');
+      let unlock;
+      const box2 = {
+        addEventListener(ev, fn) { if (ev === 'pointerdown') unlock = fn; },
+        AudioContext: function () { return { state: 'suspended', destination: {}, createGain: () => ({ gain: { value: 0 }, connect() {} }), resume: () => Promise.reject(new Error('denied')) }; },
+      };
+      vm.runInNewContext(src, box2);
+      unlock();
+    } catch { err = true; }
+    check('Sound: survives throwing AudioContext and rejected resume', !err);
+  }
   const saved = SND.state; SND.configure({ volume: 5, muted: true });
   check('Sound: volume clamped and mute kept', SND.state.volume === 1 && SND.state.muted === true);
   SND.configure(null); SND.configure(saved);
@@ -1314,6 +1332,573 @@ function ai4(games, n = 4) {
   }
   return { games, errors, draws, avgTurns: +(turns / games).toFixed(1), wins };
 }
+// Rules-version 5 scenario checks.
+{
+  const mk5 = (a = 'wretched-ranks', b = 'calling-all-angels') => { const t = new T(a, b); t.g.cfg.v = 5; return t; };
+
+  // 2. Modal spells: sort modes into printed order and give each mode its own targets.
+  {
+    const t = mk5('aang-tutorial+allies', 'zuko-tutorial+firebending'), g = t.g;
+    t.lands(0, 'Swamp', 2);
+    const mine = t.put(0, 'Mire Triton'), foe = t.put(1, 'Bishop of Wings');
+    const azula = t.hand(0, 'Azula Always Lies');
+    const targetPrompts = [];
+    t.cast(0, azula, d => {
+      if (d.ai === 'modes') return [1, 0]; // bottom mode clicked first
+      if (d.target) { targetPrompts.push(d.options.map(o => o.obj)); return [0]; }
+    });
+    check('v5: Azula Always Lies sorts bottom-first modes and targets each mode separately',
+      targetPrompts.length === 2 && targetPrompts[0].includes(foe.id) && targetPrompts[1].includes(mine.id)
+      && g.pow(foe) === 0 && g.tou(foe) === 3 && mine.counters['+1/+1'] === 1 && g.pow(mine) === 3,
+      { targetPrompts, foePT: [g.pow(foe), g.tou(foe)], mineC: mine.counters, minePT: [g.pow(mine), g.tou(mine)] });
+  }
+  {
+    const t = mk5('tramplesaurus-rex', 'keen-engineering'), g = t.g;
+    t.lands(0, 'Forest', 3);
+    const myArt = t.put(0, 'Palladium Myr'), foeArt = t.put(1, 'Mind Stone');
+    const cr = t.hand(0, 'Collective Resistance');
+    t.run(g.cast(0, cr), d => {
+      if (d.ai === 'modes') return [d.options.findIndex(o => /hexproof/.test(o.label)), d.options.findIndex(o => /artifact/.test(o.label))]; // bottom mode clicked first
+      if (d.target) return [d.options.findIndex(o => o.obj === (d.spec.ai === 'good' ? myArt.id : foeArt.id))];
+    });
+    // Opponent's artifact leaves before resolution; mode 0 must NOT fall back to myArt.
+    g.exile(foeArt);
+    t.settle();
+    check('v5: Collective Resistance sorts modes and isolates each mode target',
+      myArt.zone === 'bf' && g.has(myArt, 'Hexproof') && g.has(myArt, 'Indestructible'),
+      [myArt.zone, g.has(myArt, 'Hexproof'), g.has(myArt, 'Indestructible')]);
+  }
+
+  // 3. Equipment already attached to your only creature is not offered to equip.
+  {
+    for (const v of [4, 5]) {
+      const t = new T('keen-engineering', 'wretched-ranks'), g = t.g; g.cfg.v = v;
+      t.lands(0, 'Island', 2);
+      const c1 = t.put(0, 'Palladium Myr'), boots = t.put(0, 'Swiftfoot Boots');
+      g.attach(boots, c1);
+      const offeredAlone = g.legalActions(0).some(a => a.type === 'equip' && a.id === boots.id);
+      t.put(0, 'Foundry Inspector');
+      const offeredTwo = g.legalActions(0).some(a => a.type === 'equip' && a.id === boots.id);
+      check(`v${v}: Equipment attached to only creature ${v >= 5 ? 'hidden' : 'still offered'} until another exists`,
+        offeredAlone === (v < 5) && offeredTwo === true, { offeredAlone, offeredTwo });
+    }
+  }
+
+  // 4. Hideaway playHidden keeps hidden card if declined or uncastable.
+  {
+    const t = mk5('tramplesaurus-rex', 'wretched-ranks'), g = t.g;
+    t.lands(0, 'Forest', 3);
+    t.put(0, 'Gigantosaurus'); // power 10
+    const bridge = t.put(0, 'Mosswort Bridge');
+    const spell = t.hand(0, 'Counterspell'); g.move(spell, 'exile');
+    bridge.hidden = spell.id;
+    const act1 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act1), d => (d.confirm ? [1] : undefined)); // decline
+    t.settle();
+    const afterDecline = bridge.hidden === spell.id && spell.zone === 'exile';
+    g.untap(bridge);
+    const act2 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act2), d => (d.confirm ? [0] : undefined)); // say yes, but no spell on stack to target
+    t.settle();
+    const afterFail = bridge.hidden === spell.id && spell.zone === 'exile';
+    // Now put an opponent spell on stack and play the still-hidden Counterspell.
+    g.untap(bridge); t.lands(1, 'Swamp', 2);
+    const oppSpell = t.hand(1, 'Gravecrawler');
+    t.run(g.cast(1, oppSpell));
+    const act3 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act3), d => (d.confirm ? [0] : d.target ? [0] : undefined));
+    t.settle();
+    check('v5: Hideaway keeps card hidden when declined or uncastable, then casts later',
+      afterDecline && afterFail && bridge.hidden === null && oppSpell.zone === 'gy',
+      { afterDecline, afterFail, hidden: bridge.hidden, oppZone: oppSpell.zone });
+  }
+
+  // 5. Waterbending Lesson uses payPrompted so human can waterbend with creatures/artifacts.
+  {
+    const t = mk5('spells+waterbending', 'zuko-tutorial+firebending'), g = t.g;
+    t.lands(0, 'Island', 6);
+    const c1 = t.put(0, 'Palladium Myr'), c2 = t.put(0, 'Foundry Inspector');
+    const lesson = t.hand(0, 'Waterbending Lesson');
+    let wbPrompt = null;
+    t.cast(0, lesson, d => {
+      if (d.confirm) return [0]; // yes to waterbend {2}
+      if (d.kind === 'choose' && /Waterbend/.test(d.prompt)) { wbPrompt = d; return [d.options.findIndex(o => o.obj === c1.id), d.options.findIndex(o => o.obj === c2.id)]; }
+    });
+    const untappedLands = g.mine(0, o => o.name === 'Island' && !o.tapped).length;
+    check('v5: Waterbending Lesson prompts for waterbend objects and skips discard',
+      !!wbPrompt && c1.tapped && c2.tapped && untappedLands === 2 && g.handSize(0) === 3,
+      { prompted: !!wbPrompt, c1: c1.tapped, c2: c2.tapped, untappedLands, hand: g.handSize(0) });
+  }
+
+  // 6. Vizier of the Menagerie does not grant haste; Thundermane Dragon still does.
+  {
+    const t = mk5('path-of-power', 'cat-attack'), g = t.g;
+    t.put(0, 'Vizier of the Menagerie'); t.lands(0, 'Forest', 5);
+    const top = g.newObj('Gigantosaurus', 0); top.zone = 'lib'; g.players[0].lib.unshift(top);
+    const a = g.legalActions(0).find(x => x.type === 'cast' && x.id === top.id);
+    t.run(g.perform(0, a)); t.settle();
+    check('v5: Vizier of the Menagerie top cast does not grant haste', top.zone === 'bf' && !g.has(top, 'Haste'), [top.zone, g.has(top, 'Haste')]);
+
+    const t2 = mk5('reign-of-dragons', 'wretched-ranks'), g2 = t2.g;
+    t2.put(0, 'Thundermane Dragon'); t2.lands(0, 'Mountain', 5); t2.lands(0, 'Forest', 5);
+    const top2 = g2.newObj('Gigantosaurus', 0); top2.zone = 'lib'; g2.players[0].lib.unshift(top2);
+    const a2 = g2.legalActions(0).find(x => x.type === 'cast' && x.id === top2.id);
+    t2.run(g2.perform(0, a2)); t2.settle();
+    check('v5: Thundermane Dragon top cast still grants haste', top2.zone === 'bf' && g2.has(top2, 'Haste'), [top2.zone, g2.has(top2, 'Haste')]);
+  }
+
+  // 7a. Aura put onto battlefield without being cast attaches via CR 303.4f or stays in old zone.
+  {
+    const t = mk5('calling-all-angels', 'tramplesaurus-rex'), g = t.g;
+    const aura = t.gy(0, 'Angelic Destiny');
+    t.run(g.enterBF(aura, 0));
+    t.settle();
+    check('v5: Aura entering without legal object stays in graveyard', aura.zone === 'gy', aura.zone);
+    const hex = t.put(1, 'Carnage Tyrant'); // Hexproof: CR 303.4f does not target
+    const mine = t.put(0, 'Bishop of Wings');
+    let asked = false;
+    t.run(g.enterBF(aura, 0), d => { asked = true; return [d.options.findIndex(o => o.obj === hex.id)]; });
+    t.settle();
+    check('v5: Aura entering without cast attaches to chosen creature including hexproof',
+      asked && aura.zone === 'bf' && g.attached(aura) === hex && g.has(hex, 'Flying'),
+      [asked, aura.zone, g.attached(aura)?.name, mine.name]);
+  }
+
+  // 7b. Duplicant uses imprinted card only while in exile and clears imprint on zone change.
+  {
+    const t = mk5('keen-engineering', 'calling-all-angels'), g = t.g;
+    const cmd = g.obj(g.players[1].commanderId); g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 1); g.pending = [];
+    const dup = t.put(0, 'Duplicant', { flush: false });
+    // Put Lyra (commander) into exile via Duplicant ETB, first keeping it in exile, then moving to command zone.
+    t.run(g.flushTriggers(), d => d.target ? [d.options.findIndex(o => o.obj === cmd.id)] : undefined);
+    t.run(g.resolveTop(), d => (d.confirm ? [0] : undefined));
+    const whileExiled = g.pow(dup) === +(cmd.def.p) && g.tou(dup) === +(cmd.def.t);
+    t.settle(d => (d.confirm ? [0] : undefined)); // commander returns to command zone
+    const afterLeftExile = cmd.zone === 'command' && g.pow(dup) === 2 && g.tou(dup) === 4;
+    // Now imprint a non-commander, then bounce and re-enter Duplicant declining imprint.
+    const titan = t.put(1, 'Grave Titan');
+    const dup2 = t.put(0, 'Duplicant', { flush: false });
+    t.settle(d => d.target ? [d.options.findIndex(o => o.obj === titan.id)] : (d.confirm ? [0] : undefined));
+    const imprintedTitan = g.pow(dup2) === 6 && g.tou(dup2) === 6;
+    g.bounce(dup2);
+    t.run(g.enterBF(dup2, 0)); t.settle(d => (d.confirm ? [1] : undefined));
+    check('v5: Duplicant drops imprint when card leaves exile or Duplicant changes zones',
+      whileExiled && afterLeftExile && imprintedTitan && g.pow(dup2) === 2 && g.tou(dup2) === 4,
+      { whileExiled, afterLeftExile, imprintedTitan, pt2: [g.pow(dup2), g.tou(dup2)] });
+  }
+
+  // 7c. Mild-Mannered Librarian resets once-only ability on zone change.
+  {
+    const t = mk5('path-of-power', 'cat-attack'), g = t.g;
+    t.lands(0, 'Forest', 8);
+    const lib = t.put(0, 'Mild-Mannered Librarian');
+    const a1 = g.legalActions(0).find(x => x.type === 'ability' && x.id === lib.id);
+    t.run(g.perform(0, a1)); t.settle();
+    const blockedAfterUse = !g.legalActions(0).some(x => x.type === 'ability' && x.id === lib.id);
+    g.bounce(lib); t.run(g.enterBF(lib, 0)); t.settle();
+    const usableAgain = g.legalActions(0).some(x => x.type === 'ability' && x.id === lib.id);
+    check('v5: Mild-Mannered Librarian resets ability after zone change', blockedAfterUse && usableAgain, [blockedAfterUse, usableAgain]);
+  }
+
+  // 8. Stun counters: explicit untap removes a stun counter instead of untapping.
+  {
+    const t = mk5(), g = t.g;
+    const c = t.put(0, 'Mire Triton'); c.tapped = true; c.counters.stun = 2;
+    g.untap(c);
+    const after1 = c.tapped && c.counters.stun === 1;
+    g.untap(c);
+    const after2 = c.tapped && c.counters.stun === 0;
+    g.untap(c);
+    const after3 = !c.tapped && c.counters.stun === 0;
+    check('v5: Explicit untap removes stun counters before untapping', after1 && after2 && after3, { after1, after2, after3 });
+  }
+
+  // 9. Forced attackers and Propaganda in multiplayer.
+  {
+    const t = new T4(), g = t.g; g.cfg.v = 5;
+    const jug = t.put(0, 'Darksteel Juggernaut');
+    t.put(1, 'Propaganda'); // P1 taxed, P2 & P3 untaxed; P0 has 0 mana
+    let dec = null;
+    t.run(g.combatPhase(), d => { if (d.kind === 'attackers') { dec = d; return []; } });
+    check('v5: 4P MustAttack with one taxed opponent still forces attacking an untaxed opponent',
+      dec && dec.must.includes(jug.id) && !dec.check([]) && !dec.check([[jug.id, 1]]) && dec.check([[jug.id, 2]])
+      && jug.tapped && g.players[1].life === 40 && g.players[2].life < 40,
+      { must: dec?.must, lifes: lifes(g) });
+
+    // When all opponents have Propaganda, MustAttack does not force attacking.
+    const t2 = new T4(), g2 = t2.g; g2.cfg.v = 5;
+    const jug2 = t2.put(0, 'Darksteel Juggernaut');
+    t2.put(1, 'Propaganda'); t2.put(2, 'Propaganda'); t2.put(3, 'Propaganda');
+    let dec2 = null;
+    t2.run(g2.combatPhase(), d => { if (d.kind === 'attackers') { dec2 = d; return []; } });
+    check('v5: 4P MustAttack when all opponents are taxed does not force attack',
+      dec2 && dec2.must.length === 0 && dec2.check([]) && !jug2.tapped, { must: dec2?.must, tapped: jug2.tapped });
+  }
+
+  // 10. Scry 2+ and Surveil 2+ show all cards together and order kept top cards.
+  {
+    const t = mk5(), g = t.g, lib = g.players[0].lib;
+    const a = lib[0], b = lib[1], c = lib[2];
+    const prompts = [];
+    t.run(g.scry(0, 2), d => {
+      prompts.push({ n: d.options.length, min: d.min, max: d.max });
+      return prompts.length === 1 ? [] : [d.options.findIndex(o => o.obj === b.id)];
+    });
+    check('v5: Scry 2 shows both cards together and orders kept cards on top',
+      prompts.length === 2 && prompts[0].n === 2 && prompts[0].min === 0 && prompts[0].max === 2
+      && lib[0] === b && lib[1] === a && lib[2] === c,
+      { prompts, top: lib.slice(0, 3).map(x => x.name) });
+
+    // Scry 2 bottoming one card asks no ordering prompt.
+    let p2 = 0;
+    t.run(g.scry(0, 2), d => { p2++; return [0]; }); // bottom b
+    check('v5: Scry 2 bottoming one card skips ordering prompt', p2 === 1 && lib[0] === a && lib[lib.length - 1] === b, { p2 });
+
+    // Surveil 2: put one in graveyard, keep one on top.
+    const x0 = lib[0], x1 = lib[1];
+    let ps = 0;
+    t.run(g.surveil(0, 2), d => { ps++; return [0]; }); // put x0 into gy
+    check('v5: Surveil 2 shows both cards together and mills chosen card',
+      ps === 1 && x0.zone === 'gy' && lib[0] === x1, { ps, z: x0.zone });
+  }
+
+  // 11. Choose a creature type keeps top suggestions first and includes all types in the game.
+  {
+    const t = mk5('wretched-ranks', 'calling-all-angels'), g = t.g;
+    t.put(1, 'Goblin Trashmaster');
+    let opts = null;
+    t.run(g.chooseType(0, 'Choose a creature type.'), d => { opts = d.options.map(o => o.label); return [0]; });
+    check('v5: chooseType keeps deck suggestions first and includes all game creature types',
+      opts && opts[0] === 'Zombie' && opts.length > 10 && opts.includes('Angel') && opts.includes('Goblin'),
+      { first: opts?.[0], len: opts?.length, hasAngel: opts?.includes('Angel'), hasGoblin: opts?.includes('Goblin') });
+  }
+
+  // 12. Consumed by Greed only asks graveyard target when gift is promised.
+  {
+    const t = mk5(), g = t.g;
+    t.lands(0, 'Swamp', 6);
+    t.put(1, 'Bishop of Wings'); t.put(1, 'Mire Triton');
+    const gyCard = t.gy(0, 'Gravecrawler');
+    let declinedTargets = 0;
+    t.cast(0, t.hand(0, 'Consumed by Greed'), d => {
+      if (d.confirm) return [1]; // decline gift
+      if (d.target) { declinedTargets++; return [0]; }
+    });
+    let promisedTargets = 0;
+    t.cast(0, t.hand(0, 'Consumed by Greed'), d => {
+      if (d.confirm) return [0]; // promise gift
+      if (d.target) { promisedTargets++; return [0]; }
+    });
+    check('v5: Consumed by Greed skips graveyard target when gift declined and asks when promised',
+      declinedTargets === 1 && promisedTargets === 2 && gyCard.zone === 'hand',
+      { declinedTargets, promisedTargets, gyZone: gyCard.zone });
+  }
+
+  // 13. Physical-deck mode: Spinner of Souls, Curator of Destinies, physical commander to hand/lib.
+  {
+    const g = new Game({ seed: 11, first: 0, v: 5, seats: [{ deck: 'path-of-power', kind: 'human', physical: true, name: 'You' }, { deck: 'cat-attack', kind: 'human', name: 'P1' }] });
+    g.turnNo = 2; g.active = 0; g.phase = 'main1';
+    const p = g.players[0]; p.physHand = 5; p.physLib = 40;
+    const spinner = g.newObj('Spinner of Souls', 0); g.enterCore(spinner, 0);
+    const victim = g.newObj('Mire Triton', 0); g.enterCore(victim, 0); g.pending = [];
+    g.destroy(victim);
+    let picked = false;
+    const it = (function* () { yield* g.settle(); while (g.stack.length) { yield* g.resolveTop(); yield* g.settle(); } })();
+    let r = it.next();
+    while (!r.done) {
+      const d = r.value;
+      if (d.confirm) r = it.next([0]);
+      else if (d.cards) { picked = true; r = it.next([0]); }
+      else r = it.next([0]);
+    }
+    check('v5: Physical Spinner of Souls prompts and updates hand/library counts',
+      picked && p.physHand === 6 && p.physLib === 39, { picked, hand: p.physHand, lib: p.physLib });
+  }
+  {
+    // Curator of Destinies physical: test both face-down chosen and face-up chosen.
+    for (const oppPick of [0, 1]) {
+      const g = new Game({ seed: 12, first: 0, v: 5, seats: [{ deck: 'arcane-aerialists', kind: 'human', physical: true, name: 'You' }, { deck: 'cat-attack', kind: 'human', name: 'P1' }] });
+      g.turnNo = 2; g.active = 0; g.phase = 'main1';
+      const p = g.players[0]; p.physHand = 4; p.physLib = 40;
+      const cur = g.newObj('Curator of Destinies', 0); g.enterCore(cur, 0);
+      const it = (function* () { yield* g.settle(); while (g.stack.length) { yield* g.resolveTop(); yield* g.settle(); } })();
+      let r = it.next(), step = 0;
+      while (!r.done) {
+        const d = r.value;
+        if (d.player === 1) r = it.next([oppPick]); // 0 = face-up (2 cards), 1 = face-down (3 cards)
+        else if (step === 0) { step++; r = it.next([0, 1]); } // 2 face-up, 3 face-down
+        else { step++; r = it.next([0, 1, 2]); } // 3 face-down milled when oppPick === 0
+      }
+      const expHand = oppPick === 0 ? 6 : 7, expGy = oppPick === 0 ? 3 : 2;
+      check(`v5: Physical Curator of Destinies resolves opponent picking ${oppPick === 0 ? 'face-up' : 'face-down'} pile`,
+        p.physLib === 35 && p.physHand === expHand && p.gy.length === expGy,
+        { physLib: p.physLib, physHand: p.physHand, gy: p.gy.length });
+    }
+  }
+  {
+    // Physical commander moved to hand or library offers command zone and keeps phys counts honest.
+    const g = new Game({ seed: 13, first: 0, v: 5, seats: [{ deck: 'wretched-ranks', kind: 'human', physical: true, name: 'You' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] });
+    g.turnNo = 2; g.active = 0; g.phase = 'main1';
+    const p = g.players[0], cmd = g.obj(p.commanderId);
+    p.physHand = 5; p.physLib = 80;
+    g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 0); g.pending = [];
+    g.move(cmd, 'hand');
+    let promptHand = null;
+    { const it = g.settle(); let r = it.next(); while (!r.done) { promptHand = r.value.prompt; r = it.next([0]); } }
+    const handOk = /instead of your hand/.test(promptHand || '') && cmd.zone === 'command' && p.physHand === 5 && p.physLib === 80;
+    g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 0); g.pending = [];
+    g.move(cmd, 'lib');
+    let promptLib = null;
+    { const it = g.settle(); let r = it.next(); while (!r.done) { promptLib = r.value.prompt; r = it.next([0]); } }
+    const libOk = /instead of your library/.test(promptLib || '') && cmd.zone === 'command' && p.physHand === 5 && p.physLib === 80;
+    check('v5: Physical commander to hand or library offers command zone with accurate counts',
+      handOk && libOk, { handOk, libOk, promptHand, promptLib, physHand: p.physHand, physLib: p.physLib });
+  }
+
+  // 14. Cards drawn stat starts after mulligans for both virtual and physical seats.
+  {
+    const g = new Game({ seed: 19, first: 0, v: 5, seats: [{ deck: 'wretched-ranks', kind: 'human', physical: true, name: 'Phys' }, { deck: 'calling-all-angels', kind: 'human', name: 'Virt' }] });
+    let virtMulls = 0;
+    const it = g.mulligans(); let r = it.next();
+    while (!r.done) {
+      const d = r.value;
+      if (d.kind === 'mulligan') r = it.next(virtMulls++ >= 1); // virtual takes 1 mulligan, then keeps
+      else r = it.next([0]); // physical keeps 7
+    }
+    const zeroAfterMull = g.players[0].stats.drawn === 0 && g.players[1].stats.drawn === 0;
+    g.draw(0, 2); g.draw(1, 1);
+    check('v5: Cards drawn stat starts at 0 after mulligans for physical and virtual seats',
+      zeroAfterMull && g.players[0].stats.drawn === 2 && g.players[1].stats.drawn === 1,
+      [zeroAfterMull, g.players[0].stats.drawn, g.players[1].stats.drawn]);
+  }
+}
+
+// Computer-player decision checks (Arena, Avatar and Propaganda).
+{
+  const prio = (g, pid) => {
+    const d = { kind: 'priority', player: pid, actions: g.legalActions(pid), step: g.phase };
+    const i = AI.decide(g, d);
+    return i >= 0 ? d.actions[i] : null;
+  };
+  const playAct = (t, pid, act) => t.run(t.g.perform(pid, act), d => AI.decide(t.g, d));
+
+  // 1. Roku's Mastery: picks X to kill the best creature it can, holds when nothing is worth killing.
+  {
+    const t = new T('firebending+waterbending', 'spells+allies'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Mountain', 5);
+    const big = t.put(1, 'Giant Koi'); // 5/7 (needs 7, maxX is 3)
+    const kill = t.put(1, 'Geyser Leaper'); // 4/3 Flying (needs 3)
+    const roku = t.hand(0, "Roku's Mastery");
+    const a = prio(g, 0);
+    let chosenX = null;
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => { const ans = AI.decide(g, d); if (d.kind === 'number') chosenX = ans; return ans; });
+    check("AI Roku's Mastery: casts with exact X=3 to kill 4/3 instead of hitting 5/7",
+      a && a.id === roku.id && chosenX === 3 && kill.zone === 'gy' && big.zone === 'bf' && big.damage === 0,
+      { a, chosenX, killZone: kill.zone, bigDmg: big.damage });
+
+    const t2 = new T('firebending+waterbending', 'spells+allies'); const g2 = t2.g;
+    t2.lands(0, 'Mountain', 3);
+    g2.token(1, 'Ally'); // 1/1 token
+    t2.hand(0, "Roku's Mastery");
+    check("AI Roku's Mastery: holds when only target is a 1/1 token", prio(g2, 0) === null);
+  }
+
+  // 2. Arena pump tricks: win blocked fights (targeting the combat creature), push lethal, hold otherwise.
+  {
+    const t = new T('cat-attack', 'vampiric-hunger'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Forest', 2);
+    const home = t.put(0, 'Regal Caracal'); // 3/3 Cat lord sitting at home
+    const atk = t.put(0, 'Helpful Hunter'); // 1/1 Cat (2/2 with lord) attacking into 3/2
+    const blk = t.put(1, 'Fiendish Panda'); // 3/2
+    const gg = t.hand(0, 'Giant Growth');
+    g.phase = 'blockers'; g.combat = { attackers: [{ id: atk.id, blockers: [blk.id], blocked: true, defender: 1 }] };
+    const a = prio(g, 0);
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    check('AI combat trick: casts Giant Growth on the blocked attacker, not the bigger creature at home',
+      a && a.id === gg.id && g.pow(atk) === 5 && g.pow(home) === 3, [a, g.pow(atk), g.pow(home)]);
+
+    const t2 = new T('goblins-everywhere', 'cat-attack'); const g2 = t2.g; g2.players[0].life = 20; g2.players[1].life = 20;
+    t2.lands(0, 'Mountain', 1);
+    const atk2 = t2.put(0, 'Goblin Gang Leader'); // 2/2
+    const blk2 = t2.put(1, 'Fiendish Panda'); // 3/2 (with Storm Strike, 3/2 FS kills it and lives)
+    const ss = t2.hand(0, 'Storm Strike');
+    g2.phase = 'blockers'; g2.combat = { attackers: [{ id: atk2.id, blockers: [blk2.id], blocked: true, defender: 1 }] };
+    const a2 = prio(g2, 0);
+    if (a2) t2.run((function* () { yield* g2.perform(0, a2); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI combat trick: casts Storm Strike to win blocked fight via first strike',
+      a2 && a2.id === ss.id && g2.has(atk2, 'First strike') && g2.pow(atk2) === 3, [a2, g2.pow(atk2)]);
+
+    const t3 = new T('vampiric-hunger', 'cat-attack'); const g3 = t3.g; g3.players[0].life = 20; g3.players[1].life = 4;
+    t3.lands(0, 'Plains', 1);
+    const atk3 = t3.put(0, 'Goblin Gang Leader'); // 2/2 unblocked vs 4 life
+    const mot = t3.hand(0, 'Moment of Triumph');
+    g3.phase = 'blockers'; g3.combat = { attackers: [{ id: atk3.id, blockers: [], blocked: false, defender: 1 }] };
+    const a3 = prio(g3, 0);
+    g3.players[1].life = 15;
+    const hold3 = prio(g3, 0);
+    check('AI combat trick: casts Moment of Triumph for lethal, holds when non-lethal and unblocked',
+      a3 && a3.id === mot.id && hold3 === null, [a3, hold3]);
+  }
+
+  // 3. Goblin Surprise: holds in opp upkeep, makes Goblins at opp end step, pumps +2/+0 when attacking.
+  {
+    const t = new T('might-of-the-legion', 'cat-attack'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Mountain', 3);
+    const gs = t.hand(0, 'Goblin Surprise');
+    g.active = 1; g.phase = 'upkeep';
+    const upkeepAct = prio(g, 0);
+    g.phase = 'end';
+    const endAct = prio(g, 0);
+    if (endAct) t.run((function* () { yield* g.perform(0, endAct); yield* t.drain(); })(), d => AI.decide(g, d));
+    const gobs = g.mine(0, o => o.name === 'Goblin').length;
+    check('AI Goblin Surprise: holds in opp upkeep, creates two Goblins at opp end step',
+      upkeepAct === null && endAct && endAct.id === gs.id && gobs === 2, { upkeepAct, endAct, gobs });
+
+    const t2 = new T('might-of-the-legion', 'cat-attack'); const g2 = t2.g; g2.players[0].life = 20; g2.players[1].life = 20;
+    t2.lands(0, 'Mountain', 3);
+    const g1 = g2.token(0, 'Goblin')[0], g2t = g2.token(0, 'Goblin')[0];
+    const gs2 = t2.hand(0, 'Goblin Surprise');
+    g2.active = 0; g2.phase = 'blockers';
+    g2.combat = { attackers: [{ id: g1.id, blockers: [], blocked: false, defender: 1 }, { id: g2t.id, blockers: [], blocked: false, defender: 1 }] };
+    const atkAct = prio(g2, 0);
+    if (atkAct) t2.run((function* () { yield* g2.perform(0, atkAct); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI Goblin Surprise: picks +2/+0 when attacking with creatures that benefit',
+      atkAct && atkAct.id === gs2.id && g2.pow(g1) === 3 && g2.pow(g2t) === 3, [atkAct, g2.pow(g1), g2.pow(g2t)]);
+  }
+
+  // 4. Bushwhack: fetches land with no foes or losing fight; fights only when winning.
+  {
+    const t = new T('path-of-power', 'cat-attack'); const g = t.g;
+    t.lands(0, 'Forest', 2);
+    const bw = t.hand(0, 'Bushwhack');
+    const a = prio(g, 0);
+    const before = g.players[0].hand.length;
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    check('AI Bushwhack: fetches a basic land when opponent has no creatures',
+      a && a.id === bw.id && g.players[0].hand.some(c => c.def.types.includes('Land')) && g.players[0].hand.length === before,
+      { a, hand: g.players[0].hand.map(c => c.name) });
+
+    const t2 = new T('path-of-power', 'cat-attack'); const g2 = t2.g;
+    t2.lands(0, 'Forest', 2);
+    const small = g2.token(0, 'Goblin')[0]; // 1/1
+    const huge = t2.put(1, 'Ghalta, Primal Hunger'); // 12/12
+    const bw2 = t2.hand(0, 'Bushwhack');
+    const a2 = prio(g2, 0);
+    if (a2) t2.run((function* () { yield* g2.perform(0, a2); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI Bushwhack: fetches a land instead of fighting a 12/12 with a 1/1',
+      a2 && a2.id === bw2.id && small.zone === 'bf' && huge.zone === 'bf' && huge.damage === 0,
+      { a2, smallZone: small.zone, hugeDmg: huge.damage });
+
+    const t3 = new T('path-of-power', 'cat-attack'); const g3 = t3.g;
+    t3.lands(0, 'Forest', 4);
+    const big = t3.put(0, 'Giant Cindermaw'); // 4/3
+    const foe = t3.put(1, 'Goblin Gang Leader'); // 2/2
+    const bw3 = t3.hand(0, 'Bushwhack');
+    const a3 = prio(g3, 0);
+    if (a3) t3.run((function* () { yield* g3.perform(0, a3); yield* t3.drain(); })(), d => AI.decide(g3, d));
+    check('AI Bushwhack: fights when its creature kills the foe and survives',
+      a3 && a3.id === bw3.id && big.zone === 'bf' && foe.zone === 'gy', { a3, bigZone: big.zone, foeZone: foe.zone });
+  }
+
+  // 5. Avatar waterbending abilities, Path to Redemption, and Purple Pentapus.
+  {
+    const t = new T('firebending+waterbending', 'spells+allies'); const g = t.g;
+    t.lands(0, 'Island', 3);
+    const fw = t.put(0, 'Flexible Waterbender');
+    g.phase = 'blockers'; g.combat = { attackers: [{ id: fw.id, blockers: [], blocked: false, defender: 1 }] };
+    const a = prio(g, 0);
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    const second = prio(g, 0);
+    check('AI Flexible Waterbender: activates base 5/2 when attacking unblocked, and not twice',
+      a && a.type === 'ability' && a.id === fw.id && g.pow(fw) === 5 && g.tou(fw) === 2 && second === null,
+      { a, pt: [g.pow(fw), g.tou(fw)], second });
+
+    const t2 = new T('spells+allies', 'firebending+waterbending'); const g2 = t2.g;
+    t2.lands(0, 'Island', 4);
+    const gl = t2.put(0, 'Geyser Leaper');
+    t2.hand(0, 'Island');
+    g2.active = 1; g2.phase = 'end';
+    const a2 = prio(g2, 0);
+    check('AI Geyser Leaper: activates loot ability at opponent end step', a2 && a2.type === 'ability' && a2.id === gl.id, a2);
+
+    const t3 = new T('firebending+waterbending', 'spells+allies'); const g3 = t3.g;
+    t3.lands(0, 'Island', 3);
+    const koi = t3.put(0, 'Giant Koi');
+    t3.put(1, 'Geyser Leaper'); // untapped blocker
+    g3.active = 0; g3.phase = 'begincombat';
+    const a3 = prio(g3, 0);
+    check('AI Giant Koi: activates unblockable before attackers when foe has a blocker', a3 && a3.type === 'ability' && a3.id === koi.id, a3);
+    // With only 2 lands and no other creature/artifact, Giant Koi must not tap itself.
+    const t3b = new T('firebending+waterbending', 'spells+allies'); const g3b = t3b.g;
+    t3b.lands(0, 'Island', 2);
+    t3b.put(0, 'Giant Koi');
+    t3b.put(1, 'Geyser Leaper');
+    g3b.active = 0; g3b.phase = 'begincombat';
+    check('AI Giant Koi: skips waterbend if it would have to tap itself', prio(g3b, 0) === null);
+
+    const t4 = new T('aang-tutorial+earthbending', 'spells+allies'); const g4 = t4.g;
+    t4.lands(0, 'Plains', 5);
+    const smallFoe = g4.token(1, 'Ally')[0], bigFoe = t4.put(1, 'Giant Koi');
+    const p1 = t4.put(0, 'Path to Redemption'), p2 = t4.put(0, 'Path to Redemption');
+    g4.attach(p1, smallFoe); g4.attach(p2, bigFoe);
+    g4.active = 0; g4.phase = 'main2';
+    const a4 = prio(g4, 0);
+    check('AI Path to Redemption: activates exile ability in main2 on the best enchanted target',
+      a4 && a4.type === 'ability' && a4.id === p2.id, a4);
+
+    const t5 = new T('attacking+counters', 'spells+allies'); const g5 = t5.g;
+    t5.lands(0, 'Swamp', 3);
+    t5.put(0, 'Geyser Leaper');
+    const pp = t5.gy(0, 'Purple Pentapus');
+    g5.active = 1; g5.phase = 'end';
+    const a5 = prio(g5, 0);
+    check('AI Purple Pentapus: returns from graveyard at opponent end step', a5 && a5.type === 'ability' && a5.id === pp.id, a5);
+  }
+
+  // 6. Modes AI: picks every positive free mode (Azula Always Lies), keeps minimum when extra modes cost extra.
+  {
+    const t = new T('attacking+counters', 'spells+allies'); const g = t.g; g.cfg.v = 5;
+    t.lands(0, 'Swamp', 2);
+    const mine = t.put(0, 'Geyser Leaper');
+    const foe = t.put(1, 'Flexible Waterbender');
+    const az = t.hand(0, 'Azula Always Lies');
+    let pickedModes = null;
+    t.cast(0, az, d => { const ans = AI.decide(g, d); if (d.ai === 'modes') pickedModes = ans; return ans; });
+    check('AI Modes: picks both free modes of Azula Always Lies',
+      pickedModes && pickedModes.length === 2 && (mine.counters['+1/+1'] || 0) === 1 && g.pow(foe) === 1,
+      { pickedModes, mineCnt: mine.counters['+1/+1'], foePow: g.pow(foe) });
+
+    const t2 = new T('tramplesaurus-rex', 'keen-engineering'); const g2 = t2.g; g2.cfg.v = 5;
+    t2.lands(0, 'Forest', 5);
+    t2.put(1, 'Sol Ring'); t2.put(1, 'Propaganda');
+    const cr = t2.hand(0, 'Collective Resistance');
+    let crModes = null;
+    t2.cast(0, cr, d => { const ans = AI.decide(g2, d); if (d.ai === 'modes') crModes = ans; return ans; });
+    check('AI Modes: escalatable spell does not pay extra for additional modes automatically',
+      crModes && crModes.length === 1, crModes);
+  }
+
+  // 7. Forced attackers under Propaganda: obeys dec.must instead of g.has(o, 'MustAttack').
+  {
+    const t = new T('keen-engineering', 'tramplesaurus-rex'); const g = t.g; g.cfg.v = 5;
+    t.lands(0, 'Island', 2);
+    const jug = t.put(0, 'Darksteel Juggernaut'); // MustAttack
+    t.put(1, 'Propaganda');
+    t.put(1, 'Ghalta, Primal Hunger'); // 12/12 blocker
+    const ans = AI.decide(g, { kind: 'attackers', player: 0, options: [jug.id], must: [], tax: 2, taxBy: { 1: 2 }, mana: 2, defenders: [1], defender: 1 });
+    check('AI Propaganda: does not pay tax to throw a MustAttack creature into a huge blocker', ans.length === 0, ans);
+
+    const t4 = new T4(), g4 = t4.g; g4.cfg.v = 5;
+    t4.lands(0, 'Island', 2);
+    const jug4 = t4.put(0, 'Darksteel Juggernaut');
+    t4.put(1, 'Propaganda'); t4.put(1, 'Ghalta, Primal Hunger');
+    const ans4 = AI.decide(g4, { kind: 'attackers', player: 0, options: [jug4.id], must: [jug4.id], tax: 2, taxBy: { 1: 2, 2: 0, 3: 0 }, mana: 2, defenders: [1, 2, 3], defender: 1 });
+    check('AI 4P Propaganda: sends MustAttack creature to an untaxed opponent instead of taxed Ghalta',
+      ans4.length === 1 && ans4[0][0] === jug4.id && ans4[0][1] !== 1, ans4);
+  }
+  void playAct;
+}
+
 console.log('fuzz 4 players', fuzz4(+(process.argv[3] || 100)));
 console.log('computer 4 players', ai4(+(process.argv[4] || 40)));
 console.log('fuzz 3 players', fuzz4(+(process.argv[3] || 100), 3));
@@ -1323,6 +1908,7 @@ console.log('fuzz physical', fuzz(+(process.argv[2] || 200), true));
 console.log('fuzz Full Control payment', fuzz(50, false, 2, true), fuzz(50, true, 2, true));
 console.log('fuzz old-save rules', fuzz(50, false, undefined), fuzz(50, true, undefined));
 console.log('fuzz rules v4', fuzz(80, false, 4), fuzz(80, true, 4), fuzz(30, false, 4, true));
+console.log('fuzz rules v5', fuzz(80, false, 5), fuzz(80, true, 5), fuzz(30, false, 5, true));
 // Rules-version 4 checks live in their own file; their result counts here.
 {
   const { spawnSync } = await import('node:child_process');
