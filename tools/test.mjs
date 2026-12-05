@@ -896,7 +896,7 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   console.log('simulator demos', { demos, errors, cardNotUsed: unused.length, sample: unused.slice(0, 12) });
   check('Simulator: every card plays out without errors', errors === 0 && demos > 400, { demos, errors });
   check('Simulator: nearly every card is actually used in its demo', unused.length <= demos * 0.08, unused.length);
-  check('Simulator: uses current rules version (v4)', globalThis.MTG_RULES_V === 4 && L.cfg('wretched-ranks', 'Swamp', 7).v === 4);
+  check('Simulator: uses current rules version (v5)', globalThis.MTG_RULES_V === 5 && L.cfg('wretched-ranks', 'Swamp', 7).v === 5);
 }
 
 // Sound needs no browser, and reasons match what the engine allows.
@@ -1332,6 +1332,347 @@ function ai4(games, n = 4) {
   }
   return { games, errors, draws, avgTurns: +(turns / games).toFixed(1), wins };
 }
+// Rules-version 5 scenario checks.
+{
+  const mk5 = (a = 'wretched-ranks', b = 'calling-all-angels') => { const t = new T(a, b); t.g.cfg.v = 5; return t; };
+
+  // 2. Modal spells: sort modes into printed order and give each mode its own targets.
+  {
+    const t = mk5('aang-tutorial+allies', 'zuko-tutorial+firebending'), g = t.g;
+    t.lands(0, 'Swamp', 2);
+    const mine = t.put(0, 'Mire Triton'), foe = t.put(1, 'Bishop of Wings');
+    const azula = t.hand(0, 'Azula Always Lies');
+    const targetPrompts = [];
+    t.cast(0, azula, d => {
+      if (d.ai === 'modes') return [1, 0]; // bottom mode clicked first
+      if (d.target) { targetPrompts.push(d.options.map(o => o.obj)); return [0]; }
+    });
+    check('v5: Azula Always Lies sorts bottom-first modes and targets each mode separately',
+      targetPrompts.length === 2 && targetPrompts[0].includes(foe.id) && targetPrompts[1].includes(mine.id)
+      && g.pow(foe) === 0 && g.tou(foe) === 3 && mine.counters['+1/+1'] === 1 && g.pow(mine) === 3,
+      { targetPrompts, foePT: [g.pow(foe), g.tou(foe)], mineC: mine.counters, minePT: [g.pow(mine), g.tou(mine)] });
+  }
+  {
+    const t = mk5('tramplesaurus-rex', 'keen-engineering'), g = t.g;
+    t.lands(0, 'Forest', 3);
+    const myArt = t.put(0, 'Palladium Myr'), foeArt = t.put(1, 'Mind Stone');
+    const cr = t.hand(0, 'Collective Resistance');
+    t.run(g.cast(0, cr), d => {
+      if (d.ai === 'modes') return [d.options.findIndex(o => /hexproof/.test(o.label)), d.options.findIndex(o => /artifact/.test(o.label))]; // bottom mode clicked first
+      if (d.target) return [d.options.findIndex(o => o.obj === (d.spec.ai === 'good' ? myArt.id : foeArt.id))];
+    });
+    // Opponent's artifact leaves before resolution; mode 0 must NOT fall back to myArt.
+    g.exile(foeArt);
+    t.settle();
+    check('v5: Collective Resistance sorts modes and isolates each mode target',
+      myArt.zone === 'bf' && g.has(myArt, 'Hexproof') && g.has(myArt, 'Indestructible'),
+      [myArt.zone, g.has(myArt, 'Hexproof'), g.has(myArt, 'Indestructible')]);
+  }
+
+  // 3. Equipment already attached to your only creature is not offered to equip.
+  {
+    for (const v of [4, 5]) {
+      const t = new T('keen-engineering', 'wretched-ranks'), g = t.g; g.cfg.v = v;
+      t.lands(0, 'Island', 2);
+      const c1 = t.put(0, 'Palladium Myr'), boots = t.put(0, 'Swiftfoot Boots');
+      g.attach(boots, c1);
+      const offeredAlone = g.legalActions(0).some(a => a.type === 'equip' && a.id === boots.id);
+      t.put(0, 'Foundry Inspector');
+      const offeredTwo = g.legalActions(0).some(a => a.type === 'equip' && a.id === boots.id);
+      check(`v${v}: Equipment attached to only creature ${v >= 5 ? 'hidden' : 'still offered'} until another exists`,
+        offeredAlone === (v < 5) && offeredTwo === true, { offeredAlone, offeredTwo });
+    }
+  }
+
+  // 4. Hideaway playHidden keeps hidden card if declined or uncastable.
+  {
+    const t = mk5('tramplesaurus-rex', 'wretched-ranks'), g = t.g;
+    t.lands(0, 'Forest', 3);
+    t.put(0, 'Gigantosaurus'); // power 10
+    const bridge = t.put(0, 'Mosswort Bridge');
+    const spell = t.hand(0, 'Counterspell'); g.move(spell, 'exile');
+    bridge.hidden = spell.id;
+    const act1 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act1), d => (d.confirm ? [1] : undefined)); // decline
+    t.settle();
+    const afterDecline = bridge.hidden === spell.id && spell.zone === 'exile';
+    g.untap(bridge);
+    const act2 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act2), d => (d.confirm ? [0] : undefined)); // say yes, but no spell on stack to target
+    t.settle();
+    const afterFail = bridge.hidden === spell.id && spell.zone === 'exile';
+    // Now put an opponent spell on stack and play the still-hidden Counterspell.
+    g.untap(bridge); t.lands(1, 'Swamp', 2);
+    const oppSpell = t.hand(1, 'Gravecrawler');
+    t.run(g.cast(1, oppSpell));
+    const act3 = g.legalActions(0).find(a => a.type === 'ability' && a.id === bridge.id);
+    t.run(g.perform(0, act3), d => (d.confirm ? [0] : d.target ? [0] : undefined));
+    t.settle();
+    check('v5: Hideaway keeps card hidden when declined or uncastable, then casts later',
+      afterDecline && afterFail && bridge.hidden === null && oppSpell.zone === 'gy',
+      { afterDecline, afterFail, hidden: bridge.hidden, oppZone: oppSpell.zone });
+  }
+
+  // 5. Waterbending Lesson uses payPrompted so human can waterbend with creatures/artifacts.
+  {
+    const t = mk5('spells+waterbending', 'zuko-tutorial+firebending'), g = t.g;
+    t.lands(0, 'Island', 6);
+    const c1 = t.put(0, 'Palladium Myr'), c2 = t.put(0, 'Foundry Inspector');
+    const lesson = t.hand(0, 'Waterbending Lesson');
+    let wbPrompt = null;
+    t.cast(0, lesson, d => {
+      if (d.confirm) return [0]; // yes to waterbend {2}
+      if (d.kind === 'choose' && /Waterbend/.test(d.prompt)) { wbPrompt = d; return [d.options.findIndex(o => o.obj === c1.id), d.options.findIndex(o => o.obj === c2.id)]; }
+    });
+    const untappedLands = g.mine(0, o => o.name === 'Island' && !o.tapped).length;
+    check('v5: Waterbending Lesson prompts for waterbend objects and skips discard',
+      !!wbPrompt && c1.tapped && c2.tapped && untappedLands === 2 && g.handSize(0) === 3,
+      { prompted: !!wbPrompt, c1: c1.tapped, c2: c2.tapped, untappedLands, hand: g.handSize(0) });
+  }
+
+  // 6. Vizier of the Menagerie does not grant haste; Thundermane Dragon still does.
+  {
+    const t = mk5('path-of-power', 'cat-attack'), g = t.g;
+    t.put(0, 'Vizier of the Menagerie'); t.lands(0, 'Forest', 5);
+    const top = g.newObj('Gigantosaurus', 0); top.zone = 'lib'; g.players[0].lib.unshift(top);
+    const a = g.legalActions(0).find(x => x.type === 'cast' && x.id === top.id);
+    t.run(g.perform(0, a)); t.settle();
+    check('v5: Vizier of the Menagerie top cast does not grant haste', top.zone === 'bf' && !g.has(top, 'Haste'), [top.zone, g.has(top, 'Haste')]);
+
+    const t2 = mk5('reign-of-dragons', 'wretched-ranks'), g2 = t2.g;
+    t2.put(0, 'Thundermane Dragon'); t2.lands(0, 'Mountain', 5); t2.lands(0, 'Forest', 5);
+    const top2 = g2.newObj('Gigantosaurus', 0); top2.zone = 'lib'; g2.players[0].lib.unshift(top2);
+    const a2 = g2.legalActions(0).find(x => x.type === 'cast' && x.id === top2.id);
+    t2.run(g2.perform(0, a2)); t2.settle();
+    check('v5: Thundermane Dragon top cast still grants haste', top2.zone === 'bf' && g2.has(top2, 'Haste'), [top2.zone, g2.has(top2, 'Haste')]);
+  }
+
+  // 7a. Aura put onto battlefield without being cast attaches via CR 303.4f or stays in old zone.
+  {
+    const t = mk5('calling-all-angels', 'tramplesaurus-rex'), g = t.g;
+    const aura = t.gy(0, 'Angelic Destiny');
+    t.run(g.enterBF(aura, 0));
+    t.settle();
+    check('v5: Aura entering without legal object stays in graveyard', aura.zone === 'gy', aura.zone);
+    const hex = t.put(1, 'Carnage Tyrant'); // Hexproof: CR 303.4f does not target
+    const mine = t.put(0, 'Bishop of Wings');
+    let asked = false;
+    t.run(g.enterBF(aura, 0), d => { asked = true; return [d.options.findIndex(o => o.obj === hex.id)]; });
+    t.settle();
+    check('v5: Aura entering without cast attaches to chosen creature including hexproof',
+      asked && aura.zone === 'bf' && g.attached(aura) === hex && g.has(hex, 'Flying'),
+      [asked, aura.zone, g.attached(aura)?.name, mine.name]);
+  }
+
+  // 7b. Duplicant uses imprinted card only while in exile and clears imprint on zone change.
+  {
+    const t = mk5('keen-engineering', 'calling-all-angels'), g = t.g;
+    const cmd = g.obj(g.players[1].commanderId); g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 1); g.pending = [];
+    const dup = t.put(0, 'Duplicant', { flush: false });
+    // Put Lyra (commander) into exile via Duplicant ETB, first keeping it in exile, then moving to command zone.
+    t.run(g.flushTriggers(), d => d.target ? [d.options.findIndex(o => o.obj === cmd.id)] : undefined);
+    t.run(g.resolveTop(), d => (d.confirm ? [0] : undefined));
+    const whileExiled = g.pow(dup) === +(cmd.def.p) && g.tou(dup) === +(cmd.def.t);
+    t.settle(d => (d.confirm ? [0] : undefined)); // commander returns to command zone
+    const afterLeftExile = cmd.zone === 'command' && g.pow(dup) === 2 && g.tou(dup) === 4;
+    // Now imprint a non-commander, then bounce and re-enter Duplicant declining imprint.
+    const titan = t.put(1, 'Grave Titan');
+    const dup2 = t.put(0, 'Duplicant', { flush: false });
+    t.settle(d => d.target ? [d.options.findIndex(o => o.obj === titan.id)] : (d.confirm ? [0] : undefined));
+    const imprintedTitan = g.pow(dup2) === 6 && g.tou(dup2) === 6;
+    g.bounce(dup2);
+    t.run(g.enterBF(dup2, 0)); t.settle(d => (d.confirm ? [1] : undefined));
+    check('v5: Duplicant drops imprint when card leaves exile or Duplicant changes zones',
+      whileExiled && afterLeftExile && imprintedTitan && g.pow(dup2) === 2 && g.tou(dup2) === 4,
+      { whileExiled, afterLeftExile, imprintedTitan, pt2: [g.pow(dup2), g.tou(dup2)] });
+  }
+
+  // 7c. Mild-Mannered Librarian resets once-only ability on zone change.
+  {
+    const t = mk5('path-of-power', 'cat-attack'), g = t.g;
+    t.lands(0, 'Forest', 8);
+    const lib = t.put(0, 'Mild-Mannered Librarian');
+    const a1 = g.legalActions(0).find(x => x.type === 'ability' && x.id === lib.id);
+    t.run(g.perform(0, a1)); t.settle();
+    const blockedAfterUse = !g.legalActions(0).some(x => x.type === 'ability' && x.id === lib.id);
+    g.bounce(lib); t.run(g.enterBF(lib, 0)); t.settle();
+    const usableAgain = g.legalActions(0).some(x => x.type === 'ability' && x.id === lib.id);
+    check('v5: Mild-Mannered Librarian resets ability after zone change', blockedAfterUse && usableAgain, [blockedAfterUse, usableAgain]);
+  }
+
+  // 8. Stun counters: explicit untap removes a stun counter instead of untapping.
+  {
+    const t = mk5(), g = t.g;
+    const c = t.put(0, 'Mire Triton'); c.tapped = true; c.counters.stun = 2;
+    g.untap(c);
+    const after1 = c.tapped && c.counters.stun === 1;
+    g.untap(c);
+    const after2 = c.tapped && c.counters.stun === 0;
+    g.untap(c);
+    const after3 = !c.tapped && c.counters.stun === 0;
+    check('v5: Explicit untap removes stun counters before untapping', after1 && after2 && after3, { after1, after2, after3 });
+  }
+
+  // 9. Forced attackers and Propaganda in multiplayer.
+  {
+    const t = new T4(), g = t.g; g.cfg.v = 5;
+    const jug = t.put(0, 'Darksteel Juggernaut');
+    t.put(1, 'Propaganda'); // P1 taxed, P2 & P3 untaxed; P0 has 0 mana
+    let dec = null;
+    t.run(g.combatPhase(), d => { if (d.kind === 'attackers') { dec = d; return []; } });
+    check('v5: 4P MustAttack with one taxed opponent still forces attacking an untaxed opponent',
+      dec && dec.must.includes(jug.id) && !dec.check([]) && !dec.check([[jug.id, 1]]) && dec.check([[jug.id, 2]])
+      && jug.tapped && g.players[1].life === 40 && g.players[2].life < 40,
+      { must: dec?.must, lifes: lifes(g) });
+
+    // When all opponents have Propaganda, MustAttack does not force attacking.
+    const t2 = new T4(), g2 = t2.g; g2.cfg.v = 5;
+    const jug2 = t2.put(0, 'Darksteel Juggernaut');
+    t2.put(1, 'Propaganda'); t2.put(2, 'Propaganda'); t2.put(3, 'Propaganda');
+    let dec2 = null;
+    t2.run(g2.combatPhase(), d => { if (d.kind === 'attackers') { dec2 = d; return []; } });
+    check('v5: 4P MustAttack when all opponents are taxed does not force attack',
+      dec2 && dec2.must.length === 0 && dec2.check([]) && !jug2.tapped, { must: dec2?.must, tapped: jug2.tapped });
+  }
+
+  // 10. Scry 2+ and Surveil 2+ show all cards together and order kept top cards.
+  {
+    const t = mk5(), g = t.g, lib = g.players[0].lib;
+    const a = lib[0], b = lib[1], c = lib[2];
+    const prompts = [];
+    t.run(g.scry(0, 2), d => {
+      prompts.push({ n: d.options.length, min: d.min, max: d.max });
+      return prompts.length === 1 ? [] : [d.options.findIndex(o => o.obj === b.id)];
+    });
+    check('v5: Scry 2 shows both cards together and orders kept cards on top',
+      prompts.length === 2 && prompts[0].n === 2 && prompts[0].min === 0 && prompts[0].max === 2
+      && lib[0] === b && lib[1] === a && lib[2] === c,
+      { prompts, top: lib.slice(0, 3).map(x => x.name) });
+
+    // Scry 2 bottoming one card asks no ordering prompt.
+    let p2 = 0;
+    t.run(g.scry(0, 2), d => { p2++; return [0]; }); // bottom b
+    check('v5: Scry 2 bottoming one card skips ordering prompt', p2 === 1 && lib[0] === a && lib[lib.length - 1] === b, { p2 });
+
+    // Surveil 2: put one in graveyard, keep one on top.
+    const x0 = lib[0], x1 = lib[1];
+    let ps = 0;
+    t.run(g.surveil(0, 2), d => { ps++; return [0]; }); // put x0 into gy
+    check('v5: Surveil 2 shows both cards together and mills chosen card',
+      ps === 1 && x0.zone === 'gy' && lib[0] === x1, { ps, z: x0.zone });
+  }
+
+  // 11. Choose a creature type keeps top suggestions first and includes all types in the game.
+  {
+    const t = mk5('wretched-ranks', 'calling-all-angels'), g = t.g;
+    t.put(1, 'Goblin Trashmaster');
+    let opts = null;
+    t.run(g.chooseType(0, 'Choose a creature type.'), d => { opts = d.options.map(o => o.label); return [0]; });
+    check('v5: chooseType keeps deck suggestions first and includes all game creature types',
+      opts && opts[0] === 'Zombie' && opts.length > 10 && opts.includes('Angel') && opts.includes('Goblin'),
+      { first: opts?.[0], len: opts?.length, hasAngel: opts?.includes('Angel'), hasGoblin: opts?.includes('Goblin') });
+  }
+
+  // 12. Consumed by Greed only asks graveyard target when gift is promised.
+  {
+    const t = mk5(), g = t.g;
+    t.lands(0, 'Swamp', 6);
+    t.put(1, 'Bishop of Wings'); t.put(1, 'Mire Triton');
+    const gyCard = t.gy(0, 'Gravecrawler');
+    let declinedTargets = 0;
+    t.cast(0, t.hand(0, 'Consumed by Greed'), d => {
+      if (d.confirm) return [1]; // decline gift
+      if (d.target) { declinedTargets++; return [0]; }
+    });
+    let promisedTargets = 0;
+    t.cast(0, t.hand(0, 'Consumed by Greed'), d => {
+      if (d.confirm) return [0]; // promise gift
+      if (d.target) { promisedTargets++; return [0]; }
+    });
+    check('v5: Consumed by Greed skips graveyard target when gift declined and asks when promised',
+      declinedTargets === 1 && promisedTargets === 2 && gyCard.zone === 'hand',
+      { declinedTargets, promisedTargets, gyZone: gyCard.zone });
+  }
+
+  // 13. Physical-deck mode: Spinner of Souls, Curator of Destinies, physical commander to hand/lib.
+  {
+    const g = new Game({ seed: 11, first: 0, v: 5, seats: [{ deck: 'path-of-power', kind: 'human', physical: true, name: 'You' }, { deck: 'cat-attack', kind: 'human', name: 'P1' }] });
+    g.turnNo = 2; g.active = 0; g.phase = 'main1';
+    const p = g.players[0]; p.physHand = 5; p.physLib = 40;
+    const spinner = g.newObj('Spinner of Souls', 0); g.enterCore(spinner, 0);
+    const victim = g.newObj('Mire Triton', 0); g.enterCore(victim, 0); g.pending = [];
+    g.destroy(victim);
+    let picked = false;
+    const it = (function* () { yield* g.settle(); while (g.stack.length) { yield* g.resolveTop(); yield* g.settle(); } })();
+    let r = it.next();
+    while (!r.done) {
+      const d = r.value;
+      if (d.confirm) r = it.next([0]);
+      else if (d.cards) { picked = true; r = it.next([0]); }
+      else r = it.next([0]);
+    }
+    check('v5: Physical Spinner of Souls prompts and updates hand/library counts',
+      picked && p.physHand === 6 && p.physLib === 39, { picked, hand: p.physHand, lib: p.physLib });
+  }
+  {
+    // Curator of Destinies physical: test both face-down chosen and face-up chosen.
+    for (const oppPick of [0, 1]) {
+      const g = new Game({ seed: 12, first: 0, v: 5, seats: [{ deck: 'arcane-aerialists', kind: 'human', physical: true, name: 'You' }, { deck: 'cat-attack', kind: 'human', name: 'P1' }] });
+      g.turnNo = 2; g.active = 0; g.phase = 'main1';
+      const p = g.players[0]; p.physHand = 4; p.physLib = 40;
+      const cur = g.newObj('Curator of Destinies', 0); g.enterCore(cur, 0);
+      const it = (function* () { yield* g.settle(); while (g.stack.length) { yield* g.resolveTop(); yield* g.settle(); } })();
+      let r = it.next(), step = 0;
+      while (!r.done) {
+        const d = r.value;
+        if (d.player === 1) r = it.next([oppPick]); // 0 = face-up (2 cards), 1 = face-down (3 cards)
+        else if (step === 0) { step++; r = it.next([0, 1]); } // 2 face-up, 3 face-down
+        else { step++; r = it.next([0, 1, 2]); } // 3 face-down milled when oppPick === 0
+      }
+      const expHand = oppPick === 0 ? 6 : 7, expGy = oppPick === 0 ? 3 : 2;
+      check(`v5: Physical Curator of Destinies resolves opponent picking ${oppPick === 0 ? 'face-up' : 'face-down'} pile`,
+        p.physLib === 35 && p.physHand === expHand && p.gy.length === expGy,
+        { physLib: p.physLib, physHand: p.physHand, gy: p.gy.length });
+    }
+  }
+  {
+    // Physical commander moved to hand or library offers command zone and keeps phys counts honest.
+    const g = new Game({ seed: 13, first: 0, v: 5, seats: [{ deck: 'wretched-ranks', kind: 'human', physical: true, name: 'You' }, { deck: 'calling-all-angels', kind: 'human', name: 'P1' }] });
+    g.turnNo = 2; g.active = 0; g.phase = 'main1';
+    const p = g.players[0], cmd = g.obj(p.commanderId);
+    p.physHand = 5; p.physLib = 80;
+    g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 0); g.pending = [];
+    g.move(cmd, 'hand');
+    let promptHand = null;
+    { const it = g.settle(); let r = it.next(); while (!r.done) { promptHand = r.value.prompt; r = it.next([0]); } }
+    const handOk = /instead of your hand/.test(promptHand || '') && cmd.zone === 'command' && p.physHand === 5 && p.physLib === 80;
+    g.removeFromZone(cmd); cmd.zone = 'none'; g.enterCore(cmd, 0); g.pending = [];
+    g.move(cmd, 'lib');
+    let promptLib = null;
+    { const it = g.settle(); let r = it.next(); while (!r.done) { promptLib = r.value.prompt; r = it.next([0]); } }
+    const libOk = /instead of your library/.test(promptLib || '') && cmd.zone === 'command' && p.physHand === 5 && p.physLib === 80;
+    check('v5: Physical commander to hand or library offers command zone with accurate counts',
+      handOk && libOk, { handOk, libOk, promptHand, promptLib, physHand: p.physHand, physLib: p.physLib });
+  }
+
+  // 14. Cards drawn stat starts after mulligans for both virtual and physical seats.
+  {
+    const g = new Game({ seed: 19, first: 0, v: 5, seats: [{ deck: 'wretched-ranks', kind: 'human', physical: true, name: 'Phys' }, { deck: 'calling-all-angels', kind: 'human', name: 'Virt' }] });
+    let virtMulls = 0;
+    const it = g.mulligans(); let r = it.next();
+    while (!r.done) {
+      const d = r.value;
+      if (d.kind === 'mulligan') r = it.next(virtMulls++ >= 1); // virtual takes 1 mulligan, then keeps
+      else r = it.next([0]); // physical keeps 7
+    }
+    const zeroAfterMull = g.players[0].stats.drawn === 0 && g.players[1].stats.drawn === 0;
+    g.draw(0, 2); g.draw(1, 1);
+    check('v5: Cards drawn stat starts at 0 after mulligans for physical and virtual seats',
+      zeroAfterMull && g.players[0].stats.drawn === 2 && g.players[1].stats.drawn === 1,
+      [zeroAfterMull, g.players[0].stats.drawn, g.players[1].stats.drawn]);
+  }
+}
+
 console.log('fuzz 4 players', fuzz4(+(process.argv[3] || 100)));
 console.log('computer 4 players', ai4(+(process.argv[4] || 40)));
 console.log('fuzz 3 players', fuzz4(+(process.argv[3] || 100), 3));
@@ -1341,6 +1682,7 @@ console.log('fuzz physical', fuzz(+(process.argv[2] || 200), true));
 console.log('fuzz Full Control payment', fuzz(50, false, 2, true), fuzz(50, true, 2, true));
 console.log('fuzz old-save rules', fuzz(50, false, undefined), fuzz(50, true, undefined));
 console.log('fuzz rules v4', fuzz(80, false, 4), fuzz(80, true, 4), fuzz(30, false, 4, true));
+console.log('fuzz rules v5', fuzz(80, false, 5), fuzz(80, true, 5), fuzz(30, false, 5, true));
 // Rules-version 4 checks live in their own file; their result counts here.
 {
   const { spawnSync } = await import('node:child_process');

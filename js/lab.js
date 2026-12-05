@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const { getDef, parseCost } = root.MTG;
-  const RULES_V = root.MTG_RULES_V = 4;
+  const RULES_V = root.MTG_RULES_V = 5;
   const BASIC = { W: 'Plains', U: 'Island', B: 'Swamp', R: 'Mountain', G: 'Forest' };
   const deckCards = deck => [...new Set([...(deck.commander ? [deck.commander] : []), ...deck.cards])];
 

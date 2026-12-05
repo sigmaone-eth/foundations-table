@@ -169,7 +169,32 @@
     'Cloudblazer': { triggers: [etb(function* (g, c) { g.gain(c.controller, 2); g.draw(c.controller, 2); })] },
     // An opponent picks a pile; the computer gives you the smaller one.
     'Curator of Destinies': { cantCounter: true, triggers: [etb(function* (g, c) {
-      const pid = c.controller, p = g.players[pid]; if (p.physical) { g.tell(pid, 'Look at your top five cards and split them into two piles.'); return; }
+      const pid = c.controller, p = g.players[pid];
+      if (p.physical) {
+        if (!(g.cfg.v >= 5)) { g.tell(pid, 'Look at your top five cards and split them into two piles.'); return; }
+        const n = Math.min(5, p.physLib, p.hand.length); if (n <= 0) return;
+        const up = [...new Set(yield* g.pickCards(pid, p.hand, `Curator of Destinies: look at the top ${n} cards of your physical library and separate them into a face-up pile and a face-down pile. Select the face-up cards (0 to ${n}).`, 0, n))];
+        const downCount = n - up.length;
+        const opp = yield* g.chooseOpp(pid, 'Which opponent picks the pile?', 'oppStrong');
+        const a = yield* g.choose(opp, `Curator of Destinies: which pile does ${p.name} get? (face up: ${up.map(x => x.name).join(', ') || 'nothing'}; face down: ${downCount} card${downCount === 1 ? '' : 's'})`, [{ label: `Face-up pile (${up.length})` }, { label: `Face-down pile (${downCount})` }], 1, 1, { force: true, ai: up.length <= downCount ? 'first' : 'second' });
+        const keepCount = a[0] === 1 ? downCount : up.length;
+        if (a[0] === 1) {
+          for (const x of up) g.move(x, 'gy', { fromLib: true });
+          p.physLib = Math.max(0, p.physLib - downCount); p.physHand += downCount;
+          g.tell(pid, `${g.players[opp].name} chose the face-down pile: put those ${downCount} card${downCount === 1 ? '' : 's'} into your hand and the face-up pile into your graveyard.`);
+        } else {
+          p.physLib = Math.max(0, p.physLib - up.length); p.physHand += up.length;
+          if (downCount > 0) {
+            const pool = p.hand.filter(x => !up.includes(x));
+            const mill = yield* g.pickCards(pid, pool, `Curator of Destinies: ${g.players[opp].name} chose the face-up pile. Which ${downCount} face-down card${downCount === 1 ? '' : 's'} go to your graveyard?`, downCount, downCount);
+            for (const x of mill) g.move(x, 'gy', { fromLib: true });
+          }
+          g.tell(pid, `${g.players[opp].name} chose the face-up pile: put those ${up.length} card${up.length === 1 ? '' : 's'} into your hand and the face-down pile into your graveyard.`);
+        }
+        g.touch();
+        g.say(`${p.name} puts ${keepCount} card${keepCount === 1 ? '' : 's'} into hand and the rest into the graveyard.`);
+        return;
+      }
       const top = p.lib.slice(0, 5); if (!top.length) return;
       const up = yield* g.pickCards(pid, top, 'Curator of Destinies: pick the cards for the face-up pile. The rest go face down.', 0, top.length, { ai: 'best' });
       const down = top.filter(x => !up.includes(x));
@@ -268,7 +293,15 @@
     'Nessian Hornbeetle': { triggers: [myCombat(function* (g, c) { g.addCounter(c.src, '+1/+1'); }, { ifNow: (g, s) => power4(g, s.controller, s), intervening: true })] },
     'Ruby, Daring Tracker': { triggers: [attacks(function* (g, c) { g.pump(c.src, 2, 2); }, { ifNow: (g, s) => power4(g, s.controller) })] },
     'Spinner of Souls': { triggers: [{ on: 'dies', when: (g, s, e) => e.obj !== s && e.lki.controller === s.controller && !e.lki.token, *run(g, c) {
-      const pid = c.controller, p = g.players[pid]; if (p.physical || !(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
+      const pid = c.controller, p = g.players[pid];
+      if (p.physical) {
+        if (!(g.cfg.v >= 5) || p.physLib <= 0 || !(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
+        const pick = yield* g.pickCards(pid, p.hand.filter(crC), 'Spinner of Souls: reveal cards from the top of your physical library until a creature card. Which creature card did you put into your hand? Pick none if there were none.', 0, 1);
+        g.tell(pid, 'Put the other revealed cards on the bottom of your library in a random order.');
+        if (pick[0]) { p.physLib = Math.max(0, p.physLib - 1); p.physHand++; g.touch(); g.say(`${p.name} reveals ${pick[0].name} and puts it into hand.`); }
+        return;
+      }
+      if (!(yield* g.may(pid, 'Spinner of Souls: reveal until a creature card?', { ai: 'yes' }))) return;
       const i = p.lib.findIndex(crC); if (i < 0) return;
       const rest = p.lib.splice(0, i), card = p.lib.shift();
       card.zone = 'hand'; p.hand.push(card); p.lib.push(...g.shuffle(rest)); g.touch();
