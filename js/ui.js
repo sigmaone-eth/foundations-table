@@ -8,8 +8,11 @@
   const DECK_COLOR = { 'calling-all-angels': 'W', 'keen-engineering': 'U', 'wretched-ranks': 'B', 'reign-of-dragons': 'R', 'tramplesaurus-rex': 'G' };
   const deckPip = id => (DECK_COLOR[id] ? `<span class="mupip" style="background:var(--${DECK_COLOR[id]})"></span>` : '');
   const DECK_BLURB = { 'calling-all-angels': 'Flying Angels and big life swings', 'keen-engineering': 'Artifacts and a swarm of Thopters', 'wretched-ranks': 'Zombie hordes and sacrifice', 'reign-of-dragons': 'Ramp into huge Dragons', 'tramplesaurus-rex': 'Giant Dinosaurs with trample' };
+  const RULES_V = globalThis.MTG_RULES_V || 4;
   const PHASE_SHORT = { upkeep: 'UP', draw: 'DR', main1: 'M1', begincombat: 'CB', attackers: 'AT', blockers: 'BL', damage: 'DM', main2: 'M2', end: 'EN' };
-  const PHASE_LABEL = [['upkeep', 'Upkeep'], ['draw', 'Draw'], ['main1', 'Main 1'], ['begincombat', 'Combat'], ['attackers', 'Attack'], ['blockers', 'Block'], ['damage', 'Damage'], ['main2', 'Main 2'], ['end', 'End']];
+  const PHASE_LABEL = [['upkeep', 'Upkeep'], ['draw', 'Draw'], ['main1', 'Main 1'], ['begincombat', 'Beginning of combat'], ['attackers', 'Declare attackers'], ['blockers', 'Declare blockers'], ['damage', 'Combat damage'], ['main2', 'Main 2'], ['end', 'End step']];
+  const PHASE_NAME = { untap: 'untap step', upkeep: 'upkeep step', draw: 'draw step', main1: 'first main phase', begincombat: 'beginning of combat', attackers: 'declare attackers step', blockers: 'declare blockers step', damage: 'combat damage step', endcombat: 'end of combat', main2: 'second main phase', end: 'end step', cleanup: 'cleanup step' };
+  const phaseName = p => PHASE_NAME[p] || p;
   const deckOf = id => MTG_deckOf(id);
   const deckNameOf = id => { try { return deckOf(id).name; } catch { return String(id); } };
   const colorOf = id => DECK_COLOR[id] || (window.MTG_ARENA && MTG_ARENA[id] ? MTG_ARENA[id].colors[0] : (MTG_PACKS[String(id).split('+')[0]] || { color: 'C' }).color);
@@ -50,12 +53,17 @@
 
   // Finished games. Saved with the page when the viewer is signed in; the browser copy covers everything else.
   const Stats = {
-    list: store.get('ft-stats') || [], col: null,
+    list: store.get('ft-stats') || [], deleted: store.get('ft-stats-del') || [], col: null,
     saveLocal() { store.set('ft-stats', this.list); },
+    saveDeleted() { if (this.deleted.length) store.set('ft-stats-del', this.deleted); else store.del('ft-stats-del'); },
     push(rec) {
       if (!this.col) return;
       const { synced, ...doc } = rec;
       this.col.doc(rec.id).set(doc).then(() => { rec.synced = true; this.saveLocal(); }).catch(e => console.warn('Could not save game to the page', e));
+    },
+    flushDelete(id) {
+      if (!this.col) return;
+      this.col.doc(id).delete().then(() => { this.deleted = this.deleted.filter(x => x !== id); this.saveDeleted(); }).catch(e => console.warn('Could not delete game', e));
     },
     async init() {
       try {
@@ -66,26 +74,32 @@
         const col = db.collection('data/users/' + await user.id());
         const snap = await col.orderBy('at', 'desc').limit(1000).get();
         this.col = col;
-        const remote = snap.docs.map(d => ({ ...d.data(), synced: true }));
+        const pending = new Set(this.deleted);
+        const remote = snap.docs.map(d => ({ ...d.data(), synced: true })).filter(r => !pending.has(r.id));
         const known = new Set(remote.map(r => r.id));
-        const waiting = this.list.filter(r => !r.synced && !known.has(r.id));
+        const waiting = this.list.filter(r => !r.synced && !known.has(r.id) && !pending.has(r.id));
         this.list = [...remote, ...waiting].sort((a, b) => b.at - a.at);
         this.saveLocal(); waiting.forEach(r => this.push(r));
+        [...pending].forEach(id => this.flushDelete(id));
         const b = $('#stats'); if (b) b.textContent = `My stats (${this.list.length})`;
         if (S.screen === 'stats') statsScreen();
       } catch (e) { console.warn('Stats are in this browser only', e); }
     },
-    add(rec) { this.list = [rec, ...this.list.filter(r => r.id !== rec.id)]; this.saveLocal(); this.push(rec); },
+    add(rec) {
+      if (this.deleted.includes(rec.id)) { this.deleted = this.deleted.filter(x => x !== rec.id); this.saveDeleted(); }
+      this.list = [rec, ...this.list.filter(r => r.id !== rec.id)]; this.saveLocal(); this.push(rec);
+    },
     remove(id) {
       this.list = this.list.filter(r => r.id !== id); this.saveLocal();
-      if (this.col) this.col.doc(id).delete().catch(e => console.warn('Could not delete game', e));
+      if (!this.deleted.includes(id)) { this.deleted.push(id); this.saveDeleted(); }
+      this.flushDelete(id);
     },
   };
   // Multiplayer games are saved too, as soon as I am out: the result, my placing and every opponent's deck.
   function recordGame() {
     const g = G.g, me = g.players[G.me], o = g.over || { winner: null, reason: me.out ? me.out.reason : '' }, others = g.players.filter(p => p.id !== G.me);
     const them = !g.multi ? g.players[1 - G.me] : o.winner !== null && o.winner !== G.me ? g.players[o.winner] : others[0];
-    const result = g.multi ? (me.place === 1 ? 'win' : me.out || (o.winner !== null && o.winner !== G.me) ? 'loss' : 'draw') : o.winner === null ? 'draw' : o.winner === G.me ? 'win' : 'loss';
+    const result = me.out ? 'loss' : o.winner === null ? 'draw' : o.winner === G.me ? 'win' : 'loss';
     G.recorded = true;
     Stats.add({ id: `g${G.cfg.seed}`, at: Date.now(), mode: G.cfg.mode, deck: me.deck, oppDeck: them.deck, ...(g.multi ? { players: g.players.length, place: me.place || null, oppDecks: others.map(p => p.deck) } : {}), result, reason: me.out ? me.out.reason : o.reason, turns: g.turnNo, life: me.life, oppLife: them.life, first: g.firstPlayer === G.me, spells: me.stats.spells, oppSpells: them.stats.spells, drawn: me.stats.drawn, damage: me.stats.damage, oppDamage: them.stats.damage, lifeGained: me.stats.lifeGained, commanderCasts: me.cmdCasts });
   }
@@ -96,8 +110,10 @@
   const ARENA_ART = ['goblins-everywhere', 'arcane-aerialists', 'cat-attack'].map(id => MTG_ARENA[id].face);
   // A save from a pack list that no longer exists can't be resumed.
   const savedGame = () => { const v = store.get('ft-save'); if (!v) return null; try { v.cfg.seats.forEach(s => deckOf(s.deck)); return v; } catch { store.del('ft-save'); return null; } };
+  const clearAppHandlers = () => { app.oncontextmenu = app.onmouseover = app.onmouseout = app.onmousemove = app.ontouchstart = app.ontouchend = app.ontouchmove = app.onchange = null; };
   // ---------- Intro ----------
   function intro() {
+    stopBatch(); clearAppHandlers();
     S.screen = 'intro';
     const saved = savedGame();
     const avatarArt = AVATAR_ART.map(n => `<img src="${MTG_IMAGES[n] || ''}" alt="">`).join('');
@@ -173,6 +189,7 @@
     { id: 'physical', t: 'Physical deck vs computer', d: 'Play your real cards at the table. You report plays here and the computer runs the other deck.' },
   ];
   function menu() {
+    stopBatch(); clearAppHandlers();
     S.screen = 'menu';
     const saved = savedGame(), avatar = S.set === 'avatar';
     if (avatar) {
@@ -207,7 +224,7 @@
       <div class="modes">${MODES.map(m => `<button class="mode ${S.mode === m.id ? 'on' : ''}" data-mode="${m.id}" aria-pressed="${S.mode === m.id}"><b>${m.t}</b><span>${m.d}</span></button>`).join('')}</div>
       ${!avatar && ['digital', 'watch', 'batch'].includes(S.mode) ? `<div class="playersrow"><span>Players</span><div class="tabs">${[[2, 'Two'], [3, 'Three'], [4, 'Four']].map(([n, t]) => `<button class="${S.players === n ? 'on' : ''}" data-players="${n}" aria-pressed="${S.players === n}">${t}</button>`).join('')}</div>${multiOn() ? `<small>Pick a deck for every seat below. A deck can sit at more than one seat.</small><button class="ghost" id="randDecks" style="padding:5px 10px;font-size:13px">${S.mode === 'digital' ? 'Random computer decks' : 'Random decks'}</button>` : ''}</div>` : ''}
       <div class="seats">${avatar ? seats.map(s => jumpSeat(s, seatLabel[s].replace('Your physical deck', 'Your real packs').replace('Your deck', 'Your packs').replace('Computer plays', 'Computer packs'))).join('') : seats.map(s => `<div class="seat-row"><h3>${seatLabel[s]}<small>${deckPip(curDecks()[s])}${esc(deckNameOf(curDecks()[s]))}</small></h3>${deckRows(s)}${fndPanel(s)}</div>`).join('')}</div>
-      ${S.mode === 'batch' ? `<div class="simbox" id="simbox"><div class="start-row"><label>Games <input id="simN" type="number" min="10" max="2000" value="${S.simN || 100}" style="width:90px"></label><button class="cta" id="simGo" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? 'Pick two packs for each deck' : multiOn() ? `Run this ${simIds.length}-player table` : `Run ${esc(deckNameOf(simIds[0]))} vs ${esc(deckNameOf(simIds[1]))}`}</button>${multiOn() && arenaSet() ? '' : `<button class="ghost" id="simAll">${avatar ? 'Rank all 45 pack pairs' : arenaSet() ? 'Rank all 15 decks' : multiOn() ? `Run every ${S.players}-deck table (${tablesOf(S.players).length})` : 'Run all ten pairings'}</button>`}</div>${multiOn() ? '<p class="fineprint" style="margin:0">Seats rotate every game, so each deck sits in each position equally. Every table is a different set of decks.</p>' : ''}${arenaSet() && !multiOn() ? '<p class="fineprint" style="margin:0">Ranking plays each of the 15 decks against random other decks, the number of games above each.</p>' : ''}${avatar ? '<p class="fineprint" style="margin:0">Ranking plays each of the 45 two-pack decks against random other pairs, the number of games above each. 100 games each takes about three minutes.</p>' : ''}<div class="sim-wrap" id="simOut">${(avatar ? S.simHtmlA : multiOn() ? S.simHtmlM : arenaSet() ? S.simHtmlR : S.simHtml) || '<span style="color:var(--ink-2)">Results appear here. A hundred games take a few seconds.</span>'}</div></div>` : `<div class="start-row"><button class="cta" id="go" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? (lab ? 'Pick two packs' : 'Pick two packs for each player') : lab ? 'Open the simulator' : S.mode === 'watch' ? 'Start the match' : 'Start the game'}</button>${saved ? `<button class="ghost" id="resume">Resume ${esc(saved.label || 'saved game')}</button>` : ''}</div>`}
+      ${S.mode === 'batch' ? `<div class="simbox" id="simbox"><div class="start-row"><label>Games <input id="simN" type="number" min="10" max="2000" value="${S.simN || 100}" style="width:90px"></label><button class="cta" id="simGo" ${ready ? '' : 'data-notready="1" disabled style="opacity:.5;cursor:default"'}>${!ready ? 'Pick two packs for each deck' : multiOn() ? `Run this ${simIds.length}-player table` : `Run ${esc(deckNameOf(simIds[0]))} vs ${esc(deckNameOf(simIds[1]))}`}</button>${multiOn() && arenaSet() ? '' : `<button class="ghost" id="simAll">${avatar ? 'Rank all 45 pack pairs' : arenaSet() ? 'Rank all 15 decks' : multiOn() ? `Run every ${S.players}-deck table (${tablesOf(S.players).length})` : 'Run all ten pairings'}</button>`}<button class="ghost" id="simStop" style="display:none">Stop</button></div>${multiOn() ? '<p class="fineprint" style="margin:0">Seats rotate every game, so each deck sits in each position equally. Every table is a different set of decks.</p>' : ''}${arenaSet() && !multiOn() ? '<p class="fineprint" style="margin:0">Ranking plays each of the 15 decks against random other decks, the number of games above each.</p>' : ''}${avatar ? '<p class="fineprint" style="margin:0">Ranking plays each of the 45 two-pack decks against random other pairs, the number of games above each. 100 games each takes about three minutes.</p>' : ''}<div class="sim-wrap" id="simOut">${(avatar ? S.simHtmlA : multiOn() ? S.simHtmlM : arenaSet() ? S.simHtmlR : S.simHtml) || '<span style="color:var(--ink-2)">Results appear here. A hundred games take a few seconds.</span>'}</div></div>` : `<div class="start-row"><button class="cta" id="go" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? (lab ? 'Pick two packs' : 'Pick two packs for each player') : lab ? 'Open the simulator' : S.mode === 'watch' ? 'Start the match' : 'Start the game'}</button>${saved ? `<button class="ghost" id="resume">Resume ${esc(saved.label || 'saved game')}</button>` : ''}</div>`}
       <p class="fineprint">Unofficial fan project for personal play. Card names, text and images belong to Wizards of the Coast. Card data and images come from Scryfall. Not affiliated with or endorsed by Wizards of the Coast.</p>
     </div></div>`;
     app.onclick = e => {
@@ -226,6 +243,7 @@
       if (e.target.id === 'snd') return toggleMute();
       if (e.target.id === 'go') return ready && (lab ? labStart() : startGame());
       if (e.target.id === 'resume') return resume(saved);
+      if (e.target.id === 'simStop') return stopBatch();
       if (e.target.id === 'simGo' && multiOn()) return runMulti([simIds]);
       if (e.target.id === 'simAll' && arenaSet()) return runBatch(deckIds().map(id => [id, null]));
       if (e.target.id === 'simAll' && multiOn()) return runMulti(tablesOf(S.players));
@@ -235,6 +253,7 @@
     };
   }
   function statsScreen(filter = S.statsFilter || 'all') {
+    stopBatch(); clearAppHandlers();
     S.screen = 'stats'; S.statsFilter = filter;
     hideZoom(); hideSpot();
     const games = Stats.list.filter(r => filter === 'all' || r.mode === filter);
@@ -246,7 +265,7 @@
     const streakText = newest && newest.result !== 'draw' ? `${streak} ${newest.result === 'win' ? (streak > 1 ? 'wins' : 'win') : (streak > 1 ? 'losses' : 'loss')}` : '–';
     const avg = key => (games.length ? (games.reduce((a, r) => a + (+r[key] || 0), 0) / games.length).toFixed(1) : '–');
     const firstT = tally(games.filter(r => r.first)), secondT = tally(games.filter(r => !r.first));
-    const multiG = games.filter(r => r.players > 2 && r.place), avgPlace = multiG.length ? (multiG.reduce((a, r) => a + r.place, 0) / multiG.length).toFixed(1) : null;
+    const multiAll = games.filter(r => r.players > 2), multiG = multiAll.filter(r => r.place), avgPlace = multiG.length ? (multiG.reduce((a, r) => a + r.place, 0) / multiG.length).toFixed(1) : null;
     const tile = (label, value, sub) => `<div class="tile"><span>${label}</span><b>${esc(value)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
     // The computer-deck table counts two-player games only: a multiplayer game has several computer decks.
     const breakdown = (title, key, list = games) => {
@@ -258,7 +277,7 @@
     const modeName = m => (m === 'physical' ? 'Physical' : 'Virtual');
     const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const reasonText = r => { const t = String(r || ''); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
-    const recent = games.slice(0, 100).map(r => `<tr><td><button class="ghost del" data-del="${esc(r.id)}">Delete</button></td><td>${esc(when(r.at))}</td><td class="res res-${esc(r.result)}">${r.players ? `${r.place ? ordinal(r.place) : '–'} of ${r.players}` : label[r.result] || ''}</td><td class="left">${esc(deckName(r.deck))} vs ${esc((r.oppDecks || [r.oppDeck]).map(deckName).join(', '))}</td><td>${esc(modeName(r.mode))}</td><td>${+r.turns || 0}</td><td>${+r.life || 0} / ${+r.oppLife || 0}</td><td>${+r.spells || 0}</td><td>${+r.damage || 0}</td><td class="left">${esc(reasonText(r.reason))}</td></tr>`).join('');
+    const recent = games.slice(0, 100).map(r => `<tr><td><button class="ghost del" data-del="${esc(r.id)}">Delete</button></td><td>${esc(when(r.at))}</td><td class="res res-${esc(r.result)}">${r.result === 'draw' ? (r.players ? `Draw (${r.players}p)` : 'Draw') : r.players ? `${r.place ? ordinal(r.place) : '–'} of ${r.players}` : label[r.result] || ''}</td><td class="left">${esc(deckName(r.deck))} vs ${esc((r.oppDecks || [r.oppDeck]).map(deckName).join(', '))}</td><td>${esc(modeName(r.mode))}</td><td>${+r.turns || 0}</td><td>${+r.life || 0} / ${+r.oppLife || 0}</td><td>${+r.spells || 0}</td><td>${+r.damage || 0}</td><td class="left">${esc(reasonText(r.reason))}</td></tr>`).join('');
     const where = Stats.col ? 'Saved privately to your Claude account, so only you can see them.' : 'Saved in this browser only.';
     app.innerHTML = `<div class="menu"><div class="menu-inner">
       <div class="brandtop"><div class="brand"><h1>My stats</h1><p>Every game you finish or concede against the computer. ${where}</p></div><button class="ghost" id="back">Back</button></div>
@@ -266,9 +285,9 @@
       ${games.length ? `<div class="tiles">
         ${tile('Games', String(all.n))}${tile('Record', `${all.w}–${all.l}${all.d ? '–' + all.d : ''}`, all.d ? 'wins, losses, draws' : 'wins and losses')}${tile('Win rate', all.rate)}${tile('Current streak', streakText)}
         ${tile('Avg game length', avg('turns'), 'turns, counting both players')}${tile('Avg damage dealt', avg('damage'), 'to the computer, per game')}
-        ${tile('Going first', firstT.rate, `${firstT.n} game${firstT.n === 1 ? '' : 's'}`)}${tile('Going second', secondT.rate, `${secondT.n} game${secondT.n === 1 ? '' : 's'}`)}${avgPlace ? tile('Three and four players', `${multiG.filter(r => r.place === 1).length} of ${multiG.length} won`, `average placing ${avgPlace}`) : ''}
+        ${tile('Going first', firstT.rate, `${firstT.n} game${firstT.n === 1 ? '' : 's'}`)}${tile('Going second', secondT.rate, `${secondT.n} game${secondT.n === 1 ? '' : 's'}`)}${multiAll.length ? tile('Three and four players', `${multiAll.filter(r => r.result === 'win').length} of ${multiAll.length} won`, avgPlace ? `average placing ${avgPlace}` : 'no placings') : ''}
       </div>
-      ${breakdown('By your deck', 'deck')}${breakdown(multiG.length ? 'By the computer deck, two-player games' : 'By the computer deck', 'oppDeck', games.filter(r => !(r.players > 2)))}
+      ${breakdown('By your deck', 'deck')}${breakdown(multiAll.length ? 'By the computer deck, two-player games' : 'By the computer deck', 'oppDeck', games.filter(r => !(r.players > 2)))}
       <div class="simbox"><h3>Recent games</h3><div class="sim-wrap"><table class="games"><thead><tr><th></th><th>When</th><th>Result</th><th class="left">Decks</th><th>Mode</th><th>Turns</th><th>Life (you / them)</th><th>Spells</th><th>Damage</th><th class="left">How it ended</th></tr></thead><tbody>${recent}</tbody></table></div></div>
       <p class="fineprint">Physical-deck stats count what you reported on screen. Quitting a game without conceding does not count, and watched or simulated games are left out.</p>`
       : `<div class="simbox"><h3>No games here yet</h3><p style="margin:0;color:var(--ink-2);line-height:1.45">Finish or concede a game against the computer and your record, win rate and game history show up here.</p><div class="start-row"><button class="cta" id="back2">Pick your decks</button></div></div>`}
@@ -294,6 +313,7 @@
   // ---------- Pack matchups (Avatar) ----------
   // Results of tools/matrix.mjs: every two-pack deck against every other, computer vs computer.
   function matchupScreen(pick) {
+    stopBatch(); clearAppHandlers();
     const M = window.MTG_MATCHUPS;
     S.screen = 'matchups'; hideZoom(); hideSpot();
     if (!M) { app.innerHTML = `<div class="menu"><div class="menu-inner"><div class="brandtop"><div class="brand"><h1>Pack matchups</h1><p>The matchup results did not load. Reload the page to try again.</p></div><button class="ghost" id="back">Back</button></div></div></div>`; app.onclick = e => { if (e.target.id === 'back') menu(); }; return; }
@@ -354,6 +374,7 @@
   // ---------- Deck matchups (Foundations) ----------
   // Results of tools/matrix.mjs foundations: every deck against every other, two players, computer vs computer.
   function fndMatchupScreen() {
+    stopBatch(); clearAppHandlers();
     const M = window.MTG_FND_MATCHUPS;
     S.screen = 'matchups'; hideZoom(); hideSpot();
     if (!M) { app.innerHTML = `<div class="menu"><div class="menu-inner"><div class="brandtop"><div class="brand"><h1>Deck matchups</h1><p>The matchup results did not load. Reload the page to try again.</p></div><button class="ghost" id="back">Back</button></div></div></div>`; app.onclick = e => { if (e.target.id === 'back') menu(); }; return; }
@@ -398,18 +419,34 @@
     const walk = (from, pick) => { if (pick.length === n) { out.push(pick); return; } for (let i = from; i < all.length; i++) walk(i + 1, [...pick, all[i]]); };
     walk(0, []); return out;
   }
+  let simRun = 0, simTimer = null, simRunning = false;
+  function syncBatchUi() {
+    const stop = $('#simStop'), go = $('#simGo'), all = $('#simAll');
+    if (stop) stop.style.display = simRunning ? '' : 'none';
+    if (go && !go.dataset.notready) go.disabled = simRunning;
+    if (all) all.disabled = simRunning;
+  }
+  function stopBatch() {
+    simRun++; clearTimeout(simTimer); simTimer = null;
+    if (!simRunning) return;
+    simRunning = false; syncBatchUi();
+  }
   // Three- and four-player batches. Results per deck: wins, average placing and games, across every table run.
   function runMulti(tables) {
+    if (simRunning) return;
+    const runId = ++simRun; simRunning = true; syncBatchUi();
     const n = Math.max(10, Math.min(2000, +$('#simN').value || 100)); S.simN = n;
     const by = {}; let seed = (Date.now() & 0xffffff) + 1, ti = 0, k = 0, games = 0, turns = 0, draws = 0, errors = 0;
     const next = () => {
+      if (runId !== simRun) return;
       const t0 = performance.now();
       while (performance.now() - t0 < 40) {
-        if (ti >= tables.length) return draw();
+        if (runId !== simRun) return;
+        if (ti >= tables.length) { simRunning = false; simTimer = null; draw(); syncBatchUi(); return; }
         if (k >= n) { ti++; k = 0; continue; }
         const tbl = tables[ti], rot = k % tbl.length, order = tbl.slice(rot).concat(tbl.slice(0, rot));
         try {
-          const g = new Game({ seed: seed++, seats: order.map(deck => ({ deck, kind: 'ai' })), maxTurns: 120 });
+          const g = new Game({ seed: seed++, v: RULES_V, seats: order.map(deck => ({ deck, kind: 'ai' })), maxTurns: 120 });
           const it = g.main(); let r = it.next(); while (!r.done) r = it.next(AI.decide(g, r.value));
           games++; turns += g.turnNo; if (!g.over || g.over.winner === null) draws++;
           for (const p of g.players) {
@@ -419,7 +456,7 @@
         } catch (err) { errors++; console.error(err); }
         k++;
       }
-      draw(); setTimeout(next, 0);
+      draw(); if (runId === simRun) simTimer = setTimeout(next, 0);
     };
     const draw = () => {
       const rows = Object.entries(by).sort((a, b) => b[1].wins / b[1].games - a[1].wins / a[1].games);
@@ -431,6 +468,8 @@
   }
   // A pair [a, null] plays deck a against a random other deck from the list, alternating who goes first.
   function runBatch(pairs) {
+    if (simRunning) return;
+    const runId = ++simRun; simRunning = true; syncBatchUi();
     const n = Math.max(10, Math.min(2000, +$('#simN').value || 100)); S.simN = n;
     const avatar = pairs[0][0].includes('+'), field = pairs.map(p => p[0]);
     const arena = !!(window.MTG_ARENA && MTG_ARENA[pairs[0][0]]);
@@ -438,15 +477,17 @@
     const out = $('#simOut'); const rows = []; let seed = (Date.now() & 0xffffff) + 1;
     let pi = 0, k = 0, cur = null, errors = 0;
     const next = () => {
+      if (runId !== simRun) return;
       const t0 = performance.now();
       while (performance.now() - t0 < 40) {
+        if (runId !== simRun) return;
         if (!cur) { if (pi >= pairs.length) return done(); cur = { a: pairs[pi][0], b: pairs[pi][1], wa: 0, wb: 0, dr: 0, turns: 0, games: 0, lifeW: 0, cmdW: 0, otherW: 0 }; rows.push(cur); k = 0; }
         if (k >= n) { pi++; cur = null; continue; }
         try {
           let b = cur.b, swap = false;
           if (b === null) { const others = field.filter(x => x !== cur.a); b = others[Math.floor(Math.random() * others.length)]; swap = k % 2 === 1; }
           const ds = swap ? [b, cur.a] : [cur.a, b];
-          const g = new Game({ seed: seed++, seats: [{ deck: ds[0], kind: 'ai' }, { deck: ds[1], kind: 'ai' }], maxTurns: 60 });
+          const g = new Game({ seed: seed++, v: RULES_V, seats: [{ deck: ds[0], kind: 'ai' }, { deck: ds[1], kind: 'ai' }], maxTurns: 60 });
           const it = g.main(); let r = it.next(); while (!r.done) r = it.next(AI.decide(g, r.value));
           cur.games++; cur.turns += g.turnNo;
           const o = g.over || { winner: null }, won = o.winner === null ? null : swap ? 1 - o.winner : o.winner;
@@ -455,7 +496,7 @@
         } catch (e) { errors++; console.error(e); }
         k++;
       }
-      draw(); setTimeout(next, 0);
+      draw(); if (runId === simRun) simTimer = setTimeout(next, 0);
     };
     const draw = () => {
       const done2 = rows.reduce((a, r) => a + r.games, 0);
@@ -464,7 +505,7 @@
       if (ranked) {
         const rate = r => (r.wa + r.dr / 2) / Math.max(1, r.games);
         const packs = !avatar ? [] : packIds().map(id => { const mine = rows.filter(r => r.games && r.a.split('+').includes(id)); return { id, rate: mine.length ? mine.reduce((a, r) => a + rate(r), 0) / mine.length : 0, n: mine.length }; }).filter(p => p.n).sort((x, y) => y.rate - x.rate);
-        body = `<table><thead><tr><th>Two-pack deck</th><th>Wins</th><th>Losses</th><th>Draws</th><th>Avg turns</th></tr></thead><tbody>${[...rows].filter(r => r.games).sort((x, y) => rate(y) - rate(x)).map(r => `<tr><td>${esc(deckNameOf(r.a))}</td><td>${pct(r.wa, r.games)}</td><td>${pct(r.wb, r.games)}</td><td>${pct(r.dr, r.games)}</td><td>${(r.turns / Math.max(1, r.games)).toFixed(1)}</td></tr>`).join('')}</tbody></table>
+        body = `<table><thead><tr><th>${avatar ? 'Two-pack deck' : 'Deck'}</th><th>Wins</th><th>Losses</th><th>Draws</th><th>Avg turns</th></tr></thead><tbody>${[...rows].filter(r => r.games).sort((x, y) => rate(y) - rate(x)).map(r => `<tr><td>${esc(deckNameOf(r.a))}</td><td>${pct(r.wa, r.games)}</td><td>${pct(r.wb, r.games)}</td><td>${pct(r.dr, r.games)}</td><td>${(r.turns / Math.max(1, r.games)).toFixed(1)}</td></tr>`).join('')}</tbody></table>
         ${avatar ? `<h3 style="margin-top:14px">Packs</h3><table><thead><tr><th>Pack</th><th>Average win rate with any partner</th></tr></thead><tbody>${packs.map(p => `<tr><td>${esc(MTG_PACKS[p.id].title || p.id)}</td><td>${Math.round(p.rate * 100)}%</td></tr>`).join('')}</tbody></table>` : ''}`;
       } else {
         body = `<table><thead><tr><th>Pairing</th><th>A wins</th><th>B wins</th><th>Draws</th><th>Avg turns</th>${cmd ? '<th>By commander damage</th>' : ''}</tr></thead><tbody>${rows.map(r => `<tr><td>${esc(deckNameOf(r.a))} (A) vs ${esc(deckNameOf(r.b))} (B)</td><td>${pct(r.wa, r.games)}</td><td>${pct(r.wb, r.games)}</td><td>${pct(r.dr, r.games)}</td><td>${(r.turns / Math.max(1, r.games)).toFixed(1)}</td>${cmd ? `<td>${pct(r.cmdW, r.games)}</td>` : ''}</tr>`).join('')}</tbody></table>`;
@@ -472,7 +513,7 @@
       S[htmlKey] = `${body}<p class="fineprint">${done2} games played. ${ranked ? 'Draws count as half a win in the ranking. ' : ''}These results measure the computer player's skill with each deck as well as the deck itself. Turns count both players' turns.${errors ? ` ${errors} games stopped on an error.` : ''}</p>`;
       if ($('#simOut') && (S.set === 'avatar') === avatar && arenaSet() === arena) $('#simOut').innerHTML = S[htmlKey];
     };
-    const done = () => draw();
+    const done = () => { simRunning = false; simTimer = null; draw(); syncBatchUi(); };
     out.textContent = 'Running…'; next();
   }
   const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '–');
@@ -503,7 +544,7 @@
   function makeCfg(seed) {
     const ids = seatDecks(), watch = S.mode === 'watch';
     const names = watch ? ids.map((d, i) => seatName(ids, i)) : ids.length > 2 ? ['You', ...ids.slice(1).map((d, i) => seatName(ids, i + 1))] : ['You', 'Computer'];
-    return { seed, ui: true, v: 4, mode: S.mode, seats: ids.map((deck, i) => (i === 0
+    return { seed, ui: true, v: RULES_V, mode: S.mode, seats: ids.map((deck, i) => (i === 0
       ? { deck, kind: watch ? 'ai' : 'human', physical: S.mode === 'physical', name: names[0] }
       : { deck, kind: 'ai', name: names[i] })) };
   }
@@ -527,6 +568,7 @@
     bootLoaded(makeCfg(seed), []);
   }
   function bootLoaded(cfg, answers, manual = []) {
+    stopBatch();
     const need = bundlesFor(cfg);
     if (!need.length) return boot(cfg, answers, manual);
     S.screen = 'loading'; app.onclick = null;
@@ -539,14 +581,21 @@
     if (ds[0].includes('+')) { S.set = 'avatar'; S.jump = ds.map(d => d.split('+')); } else if (window.MTG_ARENA && MTG_ARENA[ds[0]]) { S.set = 'arena'; S.arena = ds.concat(S.arena.slice(ds.length)); if (ds.length > 2) S.players = ds.length; } else { S.set = 'foundations'; S.decks = ds.concat(S.decks.slice(ds.length)); if (ds.length > 2) S.players = ds.length; }
     bootLoaded(save.cfg, save.answers, save.manual || []);
   }
+  // Only the human game that owns ft-save may clear it (watch, batch and lab never write it).
+  function ownsSave(cfg = G.cfg) {
+    if (!cfg || cfg.mode === 'watch' || cfg.lab) return false;
+    const s = store.get('ft-save');
+    return !!(s && s.cfg && s.cfg.seed === cfg.seed && s.cfg.mode === cfg.mode);
+  }
+  const clearSave = (cfg = G.cfg) => { if (ownsSave(cfg)) store.del('ft-save'); };
   function boot(cfg, answers, manual = []) {
     stopShow();
     if (cfg.mode !== 'watch' || cfg.lab) G.speed = 1;
     Object.assign(G, { feed: [], recorded: false, meOut: false, outSeen: false, pin: null, atkTo: new Map(), dec: null, picks: [], pending: null, notices: [], seenNotice: 0, paused: !!cfg.lab, passMode: null, actionStart: null, holdOnce: false });
     // A save that no longer replays would fail on every Resume, so it is dropped with a message.
-    try { MTG_UNDO.load(G, cfg, answers, manual); } catch (e) { console.error(e); store.del('ft-save'); return engineFailed('This saved game could not be loaded, so it was removed.'); }
+    try { MTG_UNDO.load(G, cfg, answers, manual); } catch (e) { console.error(e); const owned = ownsSave(cfg); if (owned) store.del('ft-save'); return engineFailed(owned ? 'This saved game could not be loaded, so it was removed.' : 'This game could not be loaded.'); }
     G.me = 0; S.screen = 'game';
-    syncLife(); Object.assign(G, { cmdSeen: G.g.players.map(p => Object.values(p.cmdDmg).filter(Boolean)[0]), cmdUntil: {}, aim: null, hoverSi: null });
+    syncLife(); Object.assign(G, { cmdSeen: G.g.players.map(p => Object.values(p.cmdDmg).reduce((a, n) => a + n, 0)), cmdUntil: {}, aim: null, hoverSi: null });
     app.onclick = null;
     buildTable();
     G.seenNotice = G.g.notices.length;
@@ -554,8 +603,8 @@
     pump();
   }
   function save() {
-    if (G.g.over || (G.g.multi && G.g.players[G.me].out)) { store.del('ft-save'); return; }
-    if (G.cfg.mode === 'watch') return;
+    if (G.cfg.mode === 'watch' || G.cfg.lab) return;
+    if (G.g.over || (G.g.multi && G.g.players[G.me].out)) { clearSave(); return; }
     store.set('ft-save', { cfg: G.cfg, answers: G.answers, manual: G.manual, label: `${deckNameOf(G.cfg.seats[0].deck)} vs ${G.cfg.seats.slice(1).map(x => deckNameOf(x.deck)).join(', ')}, turn ${G.g.turnNo}` });
   }
   const feed = a => {
@@ -591,7 +640,7 @@
       if (commitCpu(a, action)) return;
       if (wasPass && isWatch() && !G.paused && (d.step === 'main1' || d.step === 'damage')) { render(); G.timer = setTimeout(pump, 200 / pace()); return; }
     }
-    if (G.r.done) { G.dec = null; store.del('ft-save'); render(); return; }
+    if (G.r.done) { G.dec = null; clearSave(); render(); return; }
     render(); G.timer = setTimeout(pump, 0);
   }
   // What the computer is about to do that deserves a thinking pause. Passes and follow-up choices don't.
@@ -621,7 +670,7 @@
     for (const e of evs) if (e.type === 'eliminated' && !G.replay) koBanner(e.pid, e.place);
     leaveGhosts(evs);
     for (const e of evs) if (e.type === 'dmg') { const el = document.querySelector(`.field .card[data-group*=",${e.id},"]`); if (el) e.rect = el.getBoundingClientRect(); }
-    const flights = evs.filter(e => (e.type === 'cast' && human(e.pid)) || (e.type === 'move' && e.from === 'hand' && (e.to === 'gy' || e.to === 'exile'))).map(e => { const el = document.querySelector(`.hand .card[data-id="${e.id}"], .cmdz .card[data-id="${e.id}"]`); return el && { e, from: el.getBoundingClientRect() }; }).filter(Boolean);
+    const flights = evs.filter(e => (e.type === 'cast' && human(e.pid)) || (e.type === 'move' && e.from === 'hand' && (e.to === 'gy' || e.to === 'exile'))).map(e => { const el = document.querySelector(`.hand .card[data-id="${e.id}"], .cmdz .card[data-id="${e.id}"], .topplay .card[data-id="${e.id}"]`); return el && { e, from: el.getBoundingClientRect() }; }).filter(Boolean);
     if (!beats.length) { render(); collectNotices(); eventSounds(evs, true); playFlights(flights); return false; }
     eventSounds(evs, false);
     G.stepOnce = false;
@@ -657,7 +706,7 @@
   function stopShow() {
     clearTimeout(G.timer); hideSpot(); clearGhosts(); hideTip();
     document.querySelectorAll('.vanish').forEach(x => x.remove());
-    Object.assign(G, { presenting: false, thinking: null, thinkThen: null, handOffIds: null, veil: null, stepOnce: false });
+    Object.assign(G, { presenting: false, thinking: null, thinkThen: null, handOffIds: null, veil: null, stepOnce: false, aim: null, hoverSi: null });
   }
   function showBeat(b) {
     const v = G.veil; clearGhosts(true);
@@ -992,7 +1041,7 @@
     app.innerHTML = `<div class="table ${G.logOpen ? '' : 'nolog'} ${G.cfg.lab ? 'lab' : ''}" id="tbl">
       <div class="board ${multi ? 'multi n' + n : ''}" id="board">
         ${seats}
-        <div></div>
+        <div class="hand-spacer"></div>
         <div class="handzone" id="handbar"></div>
         <div class="control"><div id="ladder"></div><div class="actions" id="actions"></div></div>
         <div class="feed" id="feed"></div>
@@ -1017,7 +1066,7 @@
       if (e.target.closest('.card[data-id]')) { hideZoom(); hideTip(); }
     };
     // While I choose a target, an arrow runs from the source to my cursor.
-    app.onmousemove = e => { if (S.screen !== 'game' || !aiming()) { if (G.aim) { G.aim = null; renderLines(); } return; } G.aim = [e.clientX, e.clientY]; renderLines(); };
+    app.onmousemove = e => { if (S.screen !== 'game' || !aiming()) { if (G.aim) { G.aim = null; if (S.screen === 'game') renderLines(); } return; } G.aim = [e.clientX, e.clientY]; renderLines(); };
     let press;
     app.ontouchstart = e => { const c = e.target.closest('.card[data-id]'); if (c) press = setTimeout(() => { showZoom(+c.dataset.id, null, true); press = 'done'; }, 420); };
     app.ontouchend = e => { if (press === 'done') e.preventDefault(); clearTimeout(press); press = null; };
@@ -1025,7 +1074,7 @@
   }
   function onTableClick(e) {
     const b = e.target.closest('[data-act]');
-    if (b) return uiAction(b.dataset.act, b.dataset);
+    if (b) return uiAction(b.dataset.act, b.dataset, b);
     const pop = e.target.closest('.menu-pop'); if (pop) return;
     closePop();
     const orb = e.target.closest('[data-orb]');
@@ -1035,25 +1084,21 @@
     }
     const c = e.target.closest('.card[data-id]');
     if (c) {
+      if (e.detail > 0) c.blur();
       const id = +c.dataset.id;
-      if (G.presenting && !isWatch()) {
-        // Skip the show, then play the clicked card only if the next decision is plain priority: never answer a prompt the player hasn't seen.
-        finishShow();
-        const live = document.querySelector(`.board .card[data-id="${id}"]`) || document.querySelector(`.board .card[data-group*=",${id},"]`);
-        if (live && G.dec && G.dec.kind === 'priority') return cardClick(+live.dataset.id, live);
-        return;
-      }
+      if (G.presenting && !isWatch()) { finishShow(); return; }
       return cardClick(id, c);
     }
     const f = e.target.closest('[data-focus]'); if (f && !G.g.players[+f.dataset.focus].out) { G.pin = { pid: +f.dataset.focus, turn: G.g.turnNo }; return render(); }
   }
-  const ACT_SKIP = new Set(['pass', 'endturn', 'payAuto', 'confirmPicks', 'attackAll', 'attackNone', 'attackGo', 'blockGo', 'blockClear', 'pickphys', 'cancel', 'undo']);
-  function uiAction(act, data) {
+  const ACT_SKIP = new Set(['pass', 'endturn', 'payAuto', 'confirmPicks', 'attackAll', 'attackNone', 'attackGo', 'blockGo', 'blockClear', 'pickphys', 'cancel', 'undo', 'topcast']);
+  function uiAction(act, data, el) {
     // A button pressed during the computer's show only skips the show; the decision that follows must be seen before it can be answered.
     if (G.presenting && !isWatch() && ACT_SKIP.has(act)) { finishShow(); return; }
     const d = G.dec;
     switch (act) {
-      case 'gamemenu': openGameMenu(); break;
+      case 'gamemenu': openGameMenu(el); break;
+      case 'topcast': cardClick(+data.id, el || document.body); break;
       case 'pass': if (d && d.kind === 'priority') answer(-1); break;
       case 'endturn': passWith('turn'); break;
       case 'passCancel': G.passMode = null; render(); break;
@@ -1087,14 +1132,14 @@
           const g = G.g;
           // Four players: I leave and the others play on, so my open decision gets a harmless answer.
           if (g.multi) {
-            const d = G.dec; g.say('You conceded.', 'over'); G.meOut = true; store.del('ft-save');
+            const d = G.dec; g.say('You conceded.', 'over'); G.meOut = true; clearSave();
             g.eliminate(G.me, 'you conceded', g.live().length);
             if (g.live().length === 1) { g.over = { winner: g.live()[0].id, reason: 'you conceded', turn: g.turnNo }; G.dec = null; render(); return; }
             if (d) answer(d.kind === 'priority' ? -1 : d.kind === 'mulligan' ? true : []); else pump();
             return;
           }
           g.over = { winner: 1 - G.me, reason: 'you conceded', turn: g.turnNo }; g.say('You conceded the game.', 'over');
-          G.dec = null; store.del('ft-save'); render();
+          G.dec = null; clearSave(); render();
         };
         break;
       }
@@ -1113,12 +1158,18 @@
   function orbClick(pid) {
     const d = G.dec; if (!d || d.kind !== 'choose') return false;
     const i = d.options.findIndex(o => o.player === pid); if (i < 0) return false;
-    togglePick(i, d); return true;
+    togglePick(i, d, $(`[data-orb="${pid}"]`)); return true;
   }
-  function togglePick(i, d) {
+  function togglePick(i, d, el) {
     const at = G.picks.indexOf(i);
     if (at >= 0) G.picks.splice(at, 1);
-    else { if (d.max === 1) { G.picks = [i]; return submitPicks(); } if (G.picks.length < d.max) G.picks.push(i); }
+    else {
+      if (d.max === 1) {
+        if (d.check && !d.check([i])) { showTip(el, true, "That choice doesn't meet the requirement."); return; }
+        G.picks = [i]; return submitPicks();
+      }
+      if (G.picks.length < d.max) G.picks.push(i);
+    }
     render();
   }
   function submitPicks() {
@@ -1138,7 +1189,7 @@
     if (self.zone === 'command' && !(d && d.kind === 'priority' && d.actions.some(a => a.id === id)) && !(d && d.kind === 'choose' && d.options.some(o => o.obj === id))) return openZone(self.owner, 'command');
     if (el.dataset.why) return showTip(el, true);
     if (!d) return tapZoom(id);
-    if (d.kind === 'choose') { const i = d.options.findIndex(o => o.obj === id); if (i >= 0) return togglePick(i, d); return tapZoom(id); }
+    if (d.kind === 'choose') { const i = d.options.findIndex(o => o.obj === id); if (i >= 0) return togglePick(i, d, el); return tapZoom(id); }
     if (d.kind === 'pay') { if (d.sources.includes(id)) answer(id); return; }
     if (d.kind === 'attackers') {
       if (!d.options.includes(id)) return;
@@ -1236,7 +1287,7 @@
     const g = G.g, p = g.players;
     const seats = p.map((x, i) => `${i === G.me && !isWatch() ? 'You' : x.name} (${x.deckName}, ${x.life} life${x.out ? ', out' : ''})`).join('; ');
     const log = g.logs.slice(-12).map(l => '  ' + l.msg).join('\n');
-    return `Build ${BUILD} · ${G.cfg.mode}${G.cfg.lab ? ' (card simulator)' : ''} · ${p.length} players · turn ${g.turnNo}, ${g.phase} · ${p[g.active].name} active\nSeats: ${seats}\nGame ${G.cfg.seed}, ${G.answers.length} decisions${G.dec ? ` · waiting on: ${G.dec.kind}${G.dec.prompt ? ' "' + G.dec.prompt.slice(0, 120) + '"' : ''}` : ''}\nLast log lines:\n${log}`;
+    return `Build ${BUILD} · ${G.cfg.mode}${G.cfg.lab ? ' (card simulator)' : ''} · ${p.length} players · turn ${g.turnNo}, ${phaseName(g.phase)} · ${p[g.active].name} active\nSeats: ${seats}\nGame ${G.cfg.seed}, ${G.answers.length} decisions${G.dec ? ` · waiting on: ${G.dec.kind}${G.dec.prompt ? ' "' + G.dec.prompt.slice(0, 120) + '"' : ''}` : ''}\nLast log lines:\n${log}`;
   }
   const bugReport = text => `${text.trim()}\n\n---\n${bugContext()}`.slice(0, 1800);
   function bugLink(report) {
@@ -1297,7 +1348,7 @@
     $('#board').appendChild(el);
     sfx(pid === G.me && !isWatch() ? 'defeat' : 'death');
     setTimeout(() => el.remove(), 2600);
-    if (pid === G.me && !isWatch()) { G.meOut = true; store.del('ft-save'); if (!G.recorded) recordGame(); }
+    if (pid === G.me && !isWatch()) { G.meOut = true; clearSave(); if (!G.recorded) recordGame(); }
   }
   // Out before the end: say where I finished, then I can watch the others play it out.
   function renderOut() {
@@ -1330,17 +1381,25 @@
     const g = G.g, p = g.players[pid], d = G.dec;
     const orbPick = d && d.kind === 'choose' && d.options.some(o => o.player === pid);
     const orbPicked = orbPick && G.picks.some(i => d.options[i].player === pid);
-    const cmdDmg = Object.values(p.cmdDmg).filter(Boolean)[0];
+    const cmdEntries = Object.entries(p.cmdDmg).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    const cmdDmg = cmdEntries.length ? cmdEntries[0][1] : 0;
+    const cmdSum = cmdEntries.reduce((a, [, n]) => a + n, 0);
+    const cmdTip = cmdEntries.map(([id, n]) => { const o = g.obj(+id); return `${o ? o.name : 'Commander'}: ${n}/21`; }).join('\n');
     const pool = Object.entries(p.pool).filter(([, n]) => n > 0).map(([c, n]) => `<span class="pill"><span class="mana m${c}">${c}</span>${n}</span>`).join('');
     const gyAct = d && d.kind === 'priority' && d.player === pid && d.actions.some(a => a.from === 'gy');
+    const topAct = d && d.kind === 'priority' && d.player === pid && d.actions.find(a => a.fromTop);
+    const topLib = topAct ? g.obj(topAct.id) : null;
     const topGy = p.gy[p.gy.length - 1], topEx = p.exile[p.exile.length - 1];
     const tile = (zone, name, top, n, hot) => `<button class="ztile ${hot ? 'hot' : ''}" data-act="zone" data-pid="${pid}" data-zone="${zone}" aria-label="${name}, ${n} cards" title="${name}">${top ? `<img src="${imgOf(top)}" alt="">` : `<small>${name}</small>`}<b>${n}</b></button>`;
     const handN = g.handSize(pid);
-    const left = `${(g.multi ? pid !== G.me : pid === G.me) ? '' : '<button class="btn" data-act="gamemenu" style="padding:5px 10px;font-size:13px">Menu</button>'}<div class="who"><b>${esc(p.name)}${p.out ? ` · out, ${ordinal(p.place)}` : ''}${g.active === pid ? ' · their turn'.replace('their', pid === G.me && (!isWatch() || G.cfg.lab) ? 'your' : 'their') : ''}</b><span>${esc(p.deckName)}</span></div>${g.monarch === pid ? '<span class="pill crown">Monarch</span>' : ''}${cmdDmg ? `<span class="pill cmdpill ${cmdHot(pid, cmdDmg) ? 'hot' : ''} ${cmdDmg >= 15 ? 'near' : ''}" title="Commander damage taken">Commander ${cmdDmg}/21</span>` : ''}${pid === G.me && !isWatch() ? `<span class="pill" title="Untapped mana you can use">Mana ${g.availableMana(pid)}</span>` : ''}${pool}`;
+    const left = `${(g.multi ? pid !== G.me : pid === G.me) ? '' : '<button class="btn" data-act="gamemenu" style="padding:5px 10px;font-size:13px">Menu</button>'}<div class="who"><b>${esc(p.name)}${p.out ? ` · out, ${ordinal(p.place)}` : ''}${g.active === pid ? ' · their turn'.replace('their', pid === G.me && (!isWatch() || G.cfg.lab) ? 'your' : 'their') : ''}</b><span>${esc(p.deckName)}</span></div>${g.monarch === pid ? '<span class="pill crown">Monarch</span>' : ''}${cmdDmg ? `<span class="pill cmdpill ${cmdHot(pid, cmdSum) ? 'hot' : ''} ${cmdDmg >= 15 ? 'near' : ''}" title="${esc(cmdTip)}">Commander ${cmdDmg}/21</span>` : ''}${pid === G.me && !isWatch() ? `<span class="pill" title="Untapped mana you can use">Mana ${g.availableMana(pid)}</span>` : ''}${pool}`;
     const backs = isWatch() && pid !== G.me
       ? `<div class="oppcards">${p.hand.slice(0, 10).map(c => `<div class="card" data-id="${c.id}" data-group=",${c.id}," style="width:30px;margin-left:-12px"><img src="${imgOf(c)}" alt="${esc(c.name)}"></div>`).join('')}</div>`
       : pid !== G.me ? `<div class="oppcards">${Array.from({ length: Math.min(handN, 10) }, () => '<div class="card back"></div>').join('')}</div>` : '';
-    const right = `<span class="pill" title="Cards in hand">Hand ${handN}</span>${backs}<div class="ztile lib" title="Library"><b>${g.libSize(pid)}</b></div>${tile('gy', 'Graveyard', topGy, p.gy.length, gyAct)}${tile('exile', 'Exile', topEx, p.exile.length, d && d.kind === 'priority' && d.player === pid && d.actions.some(a => a.fromExile))}${p.commanderId ? `<div class="cmdz">${p.command.length ? p.command.map(c => cardHtml(c, 'cmd')).join('') : tile('command', 'Command', null, 0, false)}</div>` : ''}`;
+    const libTile = topLib
+      ? `<button class="ztile lib hot" data-act="topcast" data-id="${topLib.id}" title="Cast ${esc(topLib.name)} from top of library" aria-label="Cast ${esc(topLib.name)} from top of library"><img src="${imgOf(topLib)}" alt=""><b>${g.libSize(pid)}</b></button>`
+      : `<div class="ztile lib" title="Library"><b>${g.libSize(pid)}</b></div>`;
+    const right = `<span class="pill" title="Cards in hand">Hand ${handN}</span>${backs}${libTile}${tile('gy', 'Graveyard', topGy, p.gy.length, gyAct)}${tile('exile', 'Exile', topEx, p.exile.length, d && d.kind === 'priority' && d.player === pid && d.actions.some(a => a.fromExile))}${p.commanderId ? `<div class="cmdz">${p.command.length ? p.command.map(c => cardHtml(c, 'cmd')).join('') : tile('command', 'Command', null, 0, false)}</div>` : ''}`;
     const el = $('#' + slot);
     el.innerHTML = `<div class="hudside">${left}</div>
       <div class="avatar ${orbPick ? 'pick' : ''} ${orbPicked ? 'picked' : ''} ${G.thinking === pid ? 'thinking' : ''} ${G.lifeFlash[pid] || ''}" data-orb="${pid}" style="--seat:var(--${colorOf(p.deck)})"><img class="face" src="${imgOf(deckOf(p.deck).commander || deckOf(p.deck).face)}" alt=""><div class="orb" title="${p.life} life">${G.lifeShown[pid]}</div></div>
@@ -1357,7 +1416,7 @@
     const g = G.g;
     el.innerHTML = G.feed.length ? `<span>${isWatch() ? 'Last played' : 'Computer played'}</span>${G.feed.map(id => { const o = g.obj(id); return o ? `<div class="card" data-id="${o.id}" data-group=",${o.id},"><img src="${imgOf(o)}" alt="${esc(o.name)}"></div>` : ''; }).join('')}` : '';
   }
-  function openGameMenu() {
+  function openGameMenu(anchor) {
     closePop();
     const me = G.g.players[G.me];
     const items = [['toggleLog', G.logOpen ? 'Hide game log' : 'Show game log']];
@@ -1373,8 +1432,14 @@
     document.body.appendChild(m);
     $('#vol', m).oninput = e => saveSound({ volume: e.target.value / 100 });
     $('#vol', m).onchange = () => sfx('resolve');
-    m.style.left = '10px'; m.style.top = '48px';
-    m.onclick = e => { const b = e.target.closest('[data-act]'); if (b) { closePop(); uiAction(b.dataset.act, b.dataset); } };
+    const btn = anchor || $('[data-act="gamemenu"]');
+    if (btn) {
+      const box = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+      const top = box.bottom + 6 + h <= innerHeight - 6 ? box.bottom + 6 : Math.max(6, box.top - h - 6);
+      m.style.left = Math.max(6, Math.min(innerWidth - w - 6, box.left)) + 'px';
+      m.style.top = top + 'px';
+    } else { m.style.left = '10px'; m.style.top = '48px'; }
+    m.onclick = e => { const b = e.target.closest('[data-act]'); if (b) { closePop(); uiAction(b.dataset.act, b.dataset, b); } };
   }
   const isWatch = () => G.cfg.mode === 'watch';
   // Leaves unchanged cards in place, so art never flickers and a hovered hand card stays raised.
@@ -1461,17 +1526,21 @@
   }
   let tipTimer = null, tipFor = null;
   // Shown once a hand card has finished rising. A tap keeps it up for a moment.
-  function showTip(el, brief) {
-    hideTip(); tipFor = el;
+  function showTip(el, brief, text) {
+    hideTip();
+    const msg = text || (el && el.dataset.why);
+    if (!el || !msg) return;
+    tipFor = el;
     const place = settled => {
-      const t = $('#tip') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'tip', className: 'tip', textContent: el.dataset.why }));
+      const t = $('#tip') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'tip', className: 'tip' }));
+      t.textContent = msg;
       const r = el.getBoundingClientRect();
       t.style.left = Math.max(6, Math.min(innerWidth - t.offsetWidth - 6, r.left + r.width / 2 - t.offsetWidth / 2)) + 'px';
       t.style.top = Math.max(6, r.top - t.offsetHeight - 6) + 'px';
       if (!settled) tipTimer = setTimeout(() => place(true), 200);
       else if (brief) tipTimer = setTimeout(hideTip, 1800);
     };
-    tipTimer = setTimeout(place, el.closest('.hand') ? 180 : 0, !el.closest('.hand'));
+    tipTimer = setTimeout(place, el.closest && el.closest('.hand') ? 180 : 0, !(el.closest && el.closest('.hand')));
   }
   function hideTip() { clearTimeout(tipTimer); tipFor = null; const t = $('#tip'); if (t) t.remove(); }
   // Adds decision-driven highlights after HTML is placed.
@@ -1510,11 +1579,11 @@
       if (top && top.controller !== d.player) { prompt = `${top.label} is on the stack. Respond or let it resolve.`; btns = `<button class="btn main" data-act="pass">Resolve</button>`; }
       else if (top) { prompt = `Your ${top.label} is on the stack.`; btns = `<button class="btn main" data-act="pass">Resolve</button>`; }
       else if (g.active === d.player) {
-        prompt = g.phase === 'main1' ? 'Your main phase. Play a card or go to combat.' : g.phase === 'main2' ? 'Second main phase.' : `Your ${g.phase} step.`;
+        prompt = g.phase === 'main1' ? 'Your main phase. Play a card or go to combat.' : g.phase === 'main2' ? 'Second main phase.' : `Your ${phaseName(g.phase)}.`;
         const label = g.phase === 'main2' ? 'End Turn' : 'Next';
         btns = `<button class="btn main" data-act="pass">${label}</button>${g.phase === 'main1' ? '<button class="btn" data-act="endturn">End Turn</button>' : ''}`;
       } else {
-        prompt = g.phase === 'attackers' ? 'They attacked. Any instants before blocks?' : g.phase === 'end' ? 'Their end step. Last chance for instants.' : `Their ${g.phase} step.`;
+        prompt = g.phase === 'attackers' ? 'They attacked. Any instants before blocks?' : g.phase === 'end' ? 'Their end step. Last chance for instants.' : `Their ${phaseName(g.phase)}.`;
         btns = `<button class="btn main" data-act="pass">Next</button>`;
       }
     } else if (d.kind === 'attackers') {
@@ -1533,7 +1602,7 @@
       btns = `<button class="btn main" data-act="blockGo" ${blocksOk ? '' : 'disabled'}>${G.blocks.length ? 'Confirm Blocks' : 'No Blocks'}</button>${G.blocks.length ? '<button class="btn" data-act="blockClear">Clear</button>' : ''}`;
     } else if (d.kind === 'choose') {
       prompt = d.prompt + (d.max > 1 ? ` (${G.picks.length} of ${d.max === d.min ? d.max : 'up to ' + d.max})` : '');
-      if (d.max !== 1 || d.min === 0) btns = `<button class="btn main" data-act="confirmPicks" ${G.picks.length < d.min ? 'disabled' : ''}>${d.min === 0 && !G.picks.length ? 'Done' : 'Submit'}</button>`;
+      if (d.max !== 1 || d.min === 0) btns = `<button class="btn main" data-act="confirmPicks" ${G.picks.length < d.min || (d.check && !d.check(G.picks)) ? 'disabled' : ''}>${d.min === 0 && !G.picks.length ? 'Done' : 'Submit'}</button>`;
       if (canCancel()) btns += `<button class="btn" data-act="cancel">Cancel</button>`;
     } else if (d.kind === 'pay') {
       prompt = d.prompt;
@@ -1573,8 +1642,12 @@
       el.innerHTML = `<div class="phys"><div><div class="cnt">${me.physHand}</div><small>in your real hand</small></div><div><div class="cnt">${me.physLib}</div><small>in your real library</small></div><button class="playbtn" data-act="pickphys" ${playable ? '' : 'disabled'}>Play a card from my hand${playable ? ` (${playable} legal)` : ''}</button></div>`;
       return;
     }
-    const pad = innerWidth <= 900 ? 196 : 490;
-    setHtml(el, fanHtml(me.hand, Math.max(160, $('#board').clientWidth - pad)));
+    const pad = innerWidth <= 900 ? 12 : 490;
+    const topAct = d && d.kind === 'priority' && d.player === G.me && d.actions.find(a => a.fromTop);
+    const topCard = topAct ? g.obj(topAct.id) : null;
+    const topHtml = topCard ? `<div class="topplay"><span class="toplbl">Top of library</span>${cardHtml(topCard)}</div>` : '';
+    const room = Math.max(140, $('#board').clientWidth - pad - (topCard ? handWidth() + 14 : 0));
+    setHtml(el, fanHtml(me.hand, room) + topHtml);
     markCards(el);
     nudgeHand();
   }
@@ -1611,7 +1684,8 @@
   }
   const aiming = () => { const d = G.dec; return !!(d && d.kind === 'choose' && d.target && d.ctx && !$('#mbg')); };
   function renderLines() {
-    const svg = $('#lines'); const host = $('#board').getBoundingClientRect(); const g = G.g;
+    const svg = $('#lines'), board = $('#board'); if (!svg || !board || !G.g) return;
+    const host = board.getBoundingClientRect(); const g = G.g;
     const pairs = [];
     if (g.over) { svg.innerHTML = ''; return; }
     if (g.combat) for (const a of g.combat.attackers) for (const b of a.blockers) pairs.push([b, a.id, 'var(--block)']);
@@ -1660,7 +1734,7 @@
     const wins = games.filter(r => r.result === 'win').length, losses = games.filter(r => r.result === 'loss').length;
     const el = document.createElement('div'); el.className = 'over'; el.id = 'over';
     const cols = g.multi ? [...g.players].sort((a, b) => (a.place || 9) - (b.place || 9)) : [me, them];
-    const where = g.multi && !watch && w !== G.me && me.place ? ` You finished ${ordinal(me.place)} of ${g.players.length}.` : '';
+    const where = g.multi && !watch && w !== G.me && (w !== null || me.out) && me.place ? ` You finished ${ordinal(me.place)} of ${g.players.length}.` : '';
     el.innerHTML = `<div class="overcol"><h2 class="banner ${tone} ${title.length > 12 ? 'long' : ''}">${esc(title)}</h2><p>${esc(g.over.reason[0].toUpperCase() + g.over.reason.slice(1))}, turn ${g.over.turn}.${where}</p>
       <div class="summary"><table><thead><tr><th></th>${cols.map(p => `<th>${esc(p.name)}${g.multi && p.place ? `<small>${ordinal(p.place)}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(([t, k]) => `<tr><td>${t}</td>${cols.map(p => `<td>${val(p, k)}</td>`).join('')}</tr>`).join('')}</tbody></table>
       ${watch ? '' : g.multi ? '<p class="record">Saved to your stats with your placing.</p>' : `<p class="record">${esc(me.deckName)} vs ${esc(them.deckName)}: ${wins} ${wins === 1 ? 'win' : 'wins'}, ${losses} ${losses === 1 ? 'loss' : 'losses'}. Saved to your stats.</p>`}
@@ -1814,13 +1888,23 @@
     bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
     // Close buttons are wired here, not with inline onclick, so the page works under a script-src 'self' CSP.
     bg.querySelectorAll('[data-close]').forEach(b => { b.onclick = closeModal; });
+    // Modals live on document.body, outside #app, so card zoom listeners are bound here too.
+    const cardOf = t => t.closest('.card[data-id], .card[data-z]');
+    const idOf = c => +(c.dataset.id || c.dataset.z);
+    bg.oncontextmenu = e => { if (S.screen !== 'game' || !G.g) return; const c = cardOf(e.target); if (c) { e.preventDefault(); showZoom(idOf(c), null, true); } };
+    bg.onmouseover = e => { if (S.screen !== 'game' || !G.g || matchMedia('(hover: none)').matches) return; const c = cardOf(e.target); if (c) showZoom(idOf(c), c); };
+    bg.onmouseout = e => { if (cardOf(e.target)) hideZoom(); };
+    let press;
+    bg.ontouchstart = e => { if (S.screen !== 'game' || !G.g) return; const c = cardOf(e.target); if (c) press = setTimeout(() => { showZoom(idOf(c), null, true); press = 'done'; }, 420); };
+    bg.ontouchend = e => { if (press === 'done') e.preventDefault(); clearTimeout(press); press = null; };
+    bg.ontouchmove = () => { clearTimeout(press); };
     document.body.appendChild(bg); return bg;
   }
-  function closeModal() { const m = $('#mbg'); if (m) m.remove(); }
+  function closeModal() { hideZoom(); const m = $('#mbg'); if (m) m.remove(); }
   // Before turn 1 (mulligans, opening questions) a wrong mode or deck can be undone: drop this game and go back to setup.
   const canBack = () => !isWatch() && G.g && G.g.turnNo === 0 && !G.g.over;
   const backBtn = () => (canBack() ? '<button class="btn back" id="backsetup">← Back to setup</button>' : '');
-  function bindBack(m) { const b = $('#backsetup', m); if (b) b.onclick = () => { store.del('ft-save'); uiAction('quit', {}); }; }
+  function bindBack(m) { const b = $('#backsetup', m); if (b) b.onclick = () => { clearSave(); uiAction('quit', {}); }; }
   function openChoiceModal(d) {
     const g = G.g;
     if (d.kind === 'number') {
@@ -1852,7 +1936,7 @@
         };
         $('#ok', m).onclick = submitPicks;
         sync();
-      } else m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { closeModal(); answer([+b.dataset.i]); } };
+      } else m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const i = +b.dataset.i; if (d.check && !d.check([i])) { showTip(b, true, "That choice doesn't meet the requirement."); return; } closeModal(); answer([i]); } };
       if ($('#cn', m)) $('#cn', m).onclick = cancelToPriority;
       return;
     }
@@ -1862,20 +1946,24 @@
       <div class="row-btns"><span id="cnt" style="margin-right:auto;color:var(--ink-2)"></span>${canCancel() ? '<button class="btn" id="cn">Cancel</button>' : ''}<button class="btn main" id="ok">${d.min === 0 ? 'None / Done' : 'Confirm'}</button></div>`);
     m.dataset.choice = 1;
     const list = d.show && !d.target ? d.options : d.options;
-    const drawGrid = q => {
-      $('#gridc', m).innerHTML = list.map((o, i) => [o, i]).filter(([o]) => !q || o.label.toLowerCase().includes(q)).map(([o, i]) => { const c = g.obj(o.obj); return `<div class="card ${G.picks.includes(i) ? 'picked' : 'pickable'}" data-i="${i}" role="button" tabindex="0"><img src="${imgOf(c)}" alt="${esc(c.name)}" loading="lazy" draggable="false">${c.zone === 'bf' ? `<div class="chips">${chipsFor(c)}</div>` : ''}</div>`; }).join('');
+    const drawGrid = (q, focusI) => {
+      $('#gridc', m).innerHTML = list.map((o, i) => [o, i]).filter(([o]) => !q || o.label.toLowerCase().includes(q)).map(([o, i]) => { const c = g.obj(o.obj), on = G.picks.includes(i); return `<button type="button" class="card ${on ? 'picked' : 'pickable'}" data-i="${i}" data-id="${c.id}" aria-pressed="${on}" aria-label="${esc(c.name)}"><img src="${imgOf(c)}" alt="${esc(c.name)}" loading="lazy" draggable="false">${c.zone === 'bf' ? `<div class="chips">${chipsFor(c)}</div>` : ''}</button>`; }).join('');
       $('#cnt', m).textContent = d.max > 1 ? `${G.picks.length} selected, ${d.min === d.max ? 'need ' + d.max : 'up to ' + d.max}` : '';
       $('#ok', m).disabled = G.picks.length < d.min || !!(d.check && !d.check(G.picks));
       $('#ok', m).textContent = G.picks.length ? 'Confirm' : (d.min === 0 ? 'None' : 'Confirm');
+      if (focusI !== undefined) { const btn = $(`#gridc [data-i="${focusI}"]`, m); if (btn) btn.focus(); }
     };
     drawGrid('');
     $('#gridc', m).onclick = e => {
       const b = e.target.closest('[data-i]'); if (!b) return; const i = +b.dataset.i;
       const at = G.picks.indexOf(i);
       if (at >= 0) G.picks.splice(at, 1);
-      else if (d.max === 1) { G.picks = [i]; closeModal(); return answer([i]); }
+      else if (d.max === 1) {
+        if (d.check && !d.check([i])) { showTip(b, true, "That choice doesn't meet the requirement."); return; }
+        G.picks = [i]; closeModal(); return answer([i]);
+      }
       else if (G.picks.length < d.max) G.picks.push(i);
-      drawGrid(($('#q', m)?.value || '').toLowerCase());
+      drawGrid(($('#q', m)?.value || '').toLowerCase(), e.detail === 0 ? i : undefined);
     };
     if ($('#q', m)) { $('#q', m).oninput = e => drawGrid(e.target.value.toLowerCase()); }
     $('#ok', m).onclick = submitPicks;
@@ -1888,7 +1976,9 @@
       ? (d.mulls ? `Mulligan ${d.mulls}${bottom ? `: you will bottom ${bottom} card${bottom > 1 ? 's' : ''} after keeping` : ' (free)'}` : 'Your opening hand')
       : `${d.mulls ? `Mulligan ${d.mulls}` : 'Your opening hand'}${d.mulls > 1 ? `: you will bottom ${d.mulls} after keeping` : ''}`;
     const mullBtn = v4 && bottom + 1 >= d.hand.length ? 'Mulligan to 0' : 'Mulligan';
-    const m = modal(`<h2>${head}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">${mullBtn}</button><button class="btn main" id="keep">Keep</button></div>`);
+    const m = modal(`<h2>${head}</h2><div class="grid opening">${d.hand.map(id => { const c = g.obj(id); return `<div class="card" data-z="${id}" data-id="${id}"><img src="${imgOf(c)}" alt="${esc(c.name)}" draggable="false"></div>`; }).join('')}</div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2)">${g.active === d.player ? 'You go first.' : g.multi ? `${esc(g.players[g.active].name)} goes first.` : 'The computer goes first.'} ${d.mulls ? '' : 'Your first mulligan is free.'}</span><button class="btn" id="mull">${mullBtn}</button><button class="btn main" id="keep">Keep</button></div>`);
+    m.dataset.choice = 1;
+    $('.grid', m).onclick = e => { const c = e.target.closest('.card[data-id]'); if (c) tapZoom(+c.dataset.id); };
     $('.row-btns', m).insertAdjacentHTML('afterbegin', backBtn()); bindBack(m);
     $('#keep', m).onclick = () => { closeModal(); answer(true); };
     $('#mull', m).onclick = () => { closeModal(); answer(false); };
@@ -1896,7 +1986,7 @@
   function openZone(pid, zone) {
     const g = G.g, p = g.players[pid]; const d = G.dec;
     const cards = p[zone].slice().reverse();
-    const m = modal(`<h2>${esc(p.name)}: ${{ gy: 'graveyard', exile: 'exile', command: 'command zone' }[zone]} (${cards.length})</h2><div class="grid">${cards.map(c => { const has = d && d.kind === 'priority' && d.actions.some(a => a.id === c.id); return `<div class="card ${has ? 'playable' : ''}" data-z="${c.id}" role="button" tabindex="0"><img src="${imgOf(c)}" alt="${esc(c.name)}" loading="lazy" draggable="false"></div>`; }).join('') || '<span style="color:var(--ink-2)">Empty.</span>'}</div><div class="row-btns"><button class="btn" id="cl">Close</button></div>`);
+    const m = modal(`<h2>${esc(p.name)}: ${{ gy: 'graveyard', exile: 'exile', command: 'command zone' }[zone]} (${cards.length})</h2><div class="grid">${cards.map(c => { const has = d && d.kind === 'priority' && d.actions.some(a => a.id === c.id); return `<button type="button" class="card ${has ? 'playable' : ''}" data-z="${c.id}" data-id="${c.id}" aria-label="${esc(c.name)}"><img src="${imgOf(c)}" alt="${esc(c.name)}" loading="lazy" draggable="false"></button>`; }).join('') || '<span style="color:var(--ink-2)">Empty.</span>'}</div><div class="row-btns"><button class="btn" id="cl">Close</button></div>`);
     $('#cl', m).onclick = closeModal;
     $('.grid', m).onclick = e => {
       const b = e.target.closest('[data-z]'); if (!b) return; const id = +b.dataset.z;
@@ -1911,26 +2001,27 @@
     const tabs = ['All', 'Lands', 'Creatures', 'Spells', 'Instant speed'];
     let tab = 'All', q = '';
     const m = modal(`<h2>Which card are you playing?</h2><div><div class="searchbar"><input id="q" placeholder="Search by name" aria-label="Search by card name"><div class="tabs" id="tb"></div></div><div class="grid" id="gridp" style="margin-top:8px;max-height:58vh"></div></div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2);font-size:13px">Only cards you can legally play right now are shown. Long-press or right-click to read a card.</span><button class="btn" id="cl">Close</button></div>`);
+    const badgeOf = a => (a.type === 'cycle' ? (a.land ? `${a.land}cycle` : 'Cycle') : a.altKey ? 'Alt cost' : '');
+    const actRank = a => (a.altKey ? 1 : a.type === 'cycle' ? 2 : 0);
     const paint = () => {
       $('#tb', m).innerHTML = tabs.map(t => `<button class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</button>`).join('');
       const seen = new Set();
       const list = acts.filter(([a]) => {
-        const c = g.obj(a.id), dd = c.def, key = c.name + a.type;
+        const c = g.obj(a.id), dd = c.def, key = `${c.name}|${a.type}|${a.altKey ? 'alt' : ''}|${a.land || ''}`;
         if (seen.has(key)) return false; seen.add(key);
         if (q && !c.name.toLowerCase().includes(q)) return false;
         if (tab === 'Lands') return dd.types.includes('Land');
         if (tab === 'Creatures') return dd.types.includes('Creature');
         if (tab === 'Spells') return !dd.types.includes('Creature') && !dd.types.includes('Land');
-        if (tab === 'Instant speed') return dd.types.includes('Instant') || dd.kw.includes('Flash');
+        if (tab === 'Instant speed') return dd.types.includes('Instant') || dd.kw.includes('Flash') || a.type === 'cycle';
         return true;
-      }).sort(([a], [b]) => g.obj(a.id).def.cmc - g.obj(b.id).def.cmc || (g.obj(a.id).name < g.obj(b.id).name ? -1 : 1));
-      $('#gridp', m).innerHTML = list.map(([a, i]) => { const c = g.obj(a.id); return `<div class="card playable" data-a="${i}" data-id="${c.id}" data-group=",${c.id}," role="button" tabindex="0" title="${esc(a.label)}"><img src="${imgOf(c)}" alt="${esc(a.label)}" loading="lazy" draggable="false"></div>`; }).join('') || '<span style="color:var(--ink-2)">No matching legal plays.</span>';
+      }).sort(([a], [b]) => g.obj(a.id).def.cmc - g.obj(b.id).def.cmc || (g.obj(a.id).name < g.obj(b.id).name ? -1 : g.obj(a.id).name > g.obj(b.id).name ? 1 : actRank(a) - actRank(b)));
+      $('#gridp', m).innerHTML = list.map(([a, i]) => { const c = g.obj(a.id), badge = badgeOf(a); return `<button type="button" class="card playable" data-a="${i}" data-id="${c.id}" data-group=",${c.id}," title="${esc(a.label)}" aria-label="${esc(a.label)}"><img src="${imgOf(c)}" alt="${esc(a.label)}" loading="lazy" draggable="false">${badge ? `<span class="actbadge">${esc(badge)}</span>` : ''}</button>`; }).join('') || '<span style="color:var(--ink-2)">No matching legal plays.</span>';
     };
     paint();
     $('#q', m).oninput = e => { q = e.target.value.toLowerCase(); paint(); };
     $('#tb', m).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; paint(); } };
     $('#gridp', m).onclick = e => { const b = e.target.closest('[data-a]'); if (!b) return; const i = +b.dataset.a; closeModal(); doAct([d.actions[i], i]); };
-    $('#gridp', m).oncontextmenu = e => { const b = e.target.closest('[data-id]'); if (b) { e.preventDefault(); showZoom(+b.dataset.id, null, true); } };
     $('#cl', m).onclick = closeModal;
     $('#q', m).focus();
   }
@@ -1963,22 +2054,31 @@
       return;
     }
     chord.other = true;
-    if (S.screen !== 'game' || e.repeat || !G.g || G.g.over) return;
+    if (e.repeat) return;
+    if (e.key === 'Escape') {
+      if ($('#zoom.touch')) { hideZoom(); return; }
+      if ($('#pop')) { closePop(); return; }
+      if ($('#bugbg')) { closeBug(); return; }
+      const m = $('#mbg');
+      if (m) { if (!m.dataset.choice) closeModal(); return; }
+      if (S.screen === 'game' && G.g && !G.g.over && G.passMode) { G.passMode = null; render(); }
+      return;
+    }
+    if ($('#bugbg')) return;
+    if (S.screen !== 'game' || !G.g || G.g.over) return;
     const el = document.activeElement, tag = el.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && !e.altKey) { const m = $('#mbg'); if (!m || m.dataset.choice) { if (G.presenting && !isWatch()) { finishShow(); return; } undoStep(); } return; }
     if ($('#mbg')) return;
     if ((e.key === 'Enter' || e.key === ' ') && el.classList && el.classList.contains('card')) {
       e.preventDefault();
-      const id = +el.dataset.id;
-      if (G.presenting && !isWatch()) { finishShow(); const live = document.querySelector(`.board .card[data-id="${id}"]`) || document.querySelector(`.board .card[data-group*=",${id},"]`); if (live && G.dec && G.dec.kind === 'priority') return cardClick(+live.dataset.id, live); return; }
-      return cardClick(id, el);
+      if (G.presenting && !isWatch()) { finishShow(); return; }
+      return cardClick(+el.dataset.id, el);
     }
     if ((e.key === 'Enter' || e.key === ' ') && tag === 'BUTTON') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === ' ') { if (G.presenting && !isWatch()) { e.preventDefault(); finishShow(); return; } if (G.dec && G.dec.kind === 'priority') { e.preventDefault(); answer(-1); } return; }
     if (e.key === 'Enter') { e.preventDefault(); if (G.presenting && !isWatch()) { finishShow(); return; } return passWith(e.shiftKey ? 'turn' : 'opp'); }
-    if (e.key === 'Escape') { if (G.passMode) { G.passMode = null; render(); } return; }
     if (e.key === 'm' || e.key === 'M') { toggleMute(); return; }
     if (e.key === 'q' || e.key === 'Q') { const now = Date.now(); if (now - lastQ < 450) { lastQ = 0; if (G.presenting && !isWatch()) { finishShow(); return; } tapAllLands(); } else lastQ = now; }
   });
@@ -1986,7 +2086,7 @@
     if (e.key !== 'Control' && e.key !== 'Shift') return;
     if (e.ctrlKey || e.shiftKey) return;
     const c = chord; resetChord();
-    if (c.other || !c.ctrl || S.screen !== 'game' || $('#mbg') || !G.g || G.g.over) return;
+    if (c.other || !c.ctrl || S.screen !== 'game' || $('#mbg') || $('#bugbg') || !G.g || G.g.over) return;
     if (c.shift) setFullControl(G.fc === 'perm' ? null : 'perm');
     else setFullControl(G.fc ? null : 'temp');
   });

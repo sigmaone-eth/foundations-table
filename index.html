@@ -164,8 +164,12 @@ button.ztile:hover { border-color: var(--ink-2); }
 .btn.main:hover { filter: brightness(1.1); background: linear-gradient(#ff9a52, #e9642a); }
 .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
 .actions .btn:not(.main) { background: rgba(32, 36, 47, .94); }
-.handzone { position: absolute; left: 0; right: 0; bottom: 0; height: var(--peek); z-index: 30; padding-right: 490px; padding-left: 90px; display: flex; justify-content: center; pointer-events: none; }
+.handzone { position: absolute; left: 0; right: 0; bottom: 0; height: var(--peek); z-index: 30; padding-right: 490px; padding-left: 90px; display: flex; justify-content: center; align-items: flex-start; gap: 14px; pointer-events: none; }
 .handzone > * { pointer-events: auto; }
+.topplay { position: relative; flex: none; width: var(--hw); }
+.topplay .card { width: 100%; transition: transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .15s; }
+.topplay:hover .card, .topplay:focus-within .card { transform: translateY(-10px); }
+.toplbl { position: absolute; left: 50%; top: -18px; translate: -50% 0; white-space: nowrap; font: 700 10px var(--num); letter-spacing: .04em; text-transform: uppercase; background: #10131b; border: 1px solid var(--play); color: var(--play); padding: 1px 6px; border-radius: 99px; pointer-events: none; z-index: 2; }
 .hand { display: flex; justify-content: center; align-items: flex-start; min-width: 0; }
 .hslot { position: relative; flex: none; width: var(--hw); aspect-ratio: 488 / 680; margin-left: calc(var(--overlap, 0px) * -1); }
 .hslot:first-child { margin-left: 0; }
@@ -185,6 +189,8 @@ button.ztile:hover { border-color: var(--ink-2); }
 
 /* ---------- Cards ---------- */
 .card { position: relative; width: var(--cw); aspect-ratio: 488 / 680; border-radius: 6px; background: #000; flex: none; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+button.card { padding: 0; text-align: left; }
+.actbadge { position: absolute; left: 50%; bottom: 6px; translate: -50% 0; background: rgba(16, 19, 28, .92); border: 1px solid var(--go); color: var(--go); font: 700 11px var(--num); letter-spacing: .03em; padding: 2px 7px; border-radius: 99px; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px #000; }
 .card > img { width: 100%; height: 100%; border-radius: inherit; display: block; pointer-events: none; }
 .card.bf { aspect-ratio: 16 / 9; border: 2px solid var(--frame, var(--C)); transform: translate(var(--bx, 0px), calc(var(--lift, 0px) + var(--by, 0px))) rotate(var(--rot, 0deg)); transition: transform .22s cubic-bezier(.22, 1, .36, 1), box-shadow .15s, filter .15s; }
 .art { position: absolute; inset: 0; overflow: hidden; border-radius: 4px; }
@@ -208,7 +214,7 @@ button.ztile:hover { border-color: var(--ink-2); }
 @keyframes lifehit { 25% { transform: scale(1.3); } }
 @keyframes lifeheal { 25% { transform: scale(1.2); } }
 .cmdpill { background: #3a2410; color: #ffc98a; }
-.cmdpill.near { background: #5a1810; color: #ffc3bb; }
+.cmdpill.near { background: #5a1810; color: #ffc3bb; border: 1px solid var(--bad); }
 .cmdpill.hot { animation: cmdflash .9s ease; }
 @keyframes cmdflash { 0%, 50% { background: #ff8a3c; color: #1c0d00; transform: scale(1.18); } }
 .volrow { display: flex; gap: 8px; align-items: center; padding: 8px 12px; font-size: 13.5px; }
@@ -293,9 +299,17 @@ button.ztile:hover { border-color: var(--ink-2); }
   .cmd { width: 28px; }
   .field { padding: 10px 8px; }
   .prompt { font-size: 13px; } .pip, .lad:not(.on) { display: none; } .ctlrow .fcbtn:not(.soundbtn):not(.bugbtn) { display: none; } .ladder { padding: 1px 3px; }
-  .handzone { padding-left: 6px; padding-right: 190px; }
+  .handzone { padding-left: 6px; padding-right: 6px; }
   .stackitem { width: 130px; grid-template-columns: 34px 1fr; } .stackitem img { width: 34px; } .stackview { right: 4px; }
-  .btn.main { padding: 9px 18px; font-size: 14px; } .control { gap: 3px; }
+  .board { grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr) auto auto var(--peek); }
+  .board > .control { position: static; grid-column: 1 / -1; grid-row: 6; z-index: 25; width: 100%; padding: 3px max(6px, env(safe-area-inset-right, 0px)) 3px max(6px, env(safe-area-inset-left, 0px)); justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; background: rgba(12, 14, 20, .65); border-top: 1px solid rgba(255, 255, 255, .07); }
+  .board > .hand-spacer { grid-column: 1 / -1; grid-row: 7; }
+  .board > .control #ladder { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .board > .control .ctlrow { margin-bottom: 0; gap: 4px; }
+  .actions { flex-wrap: wrap; gap: 4px; }
+  .actions .btn { padding: 6px 10px; font-size: 13px; }
+  .actions .btn.main { padding: 7px 14px; font-size: 13.5px; }
+  .actions .undobtn { padding: 5px 9px; font-size: 16px; }
   .actions [data-act=endturn], .oppcards { display: none; }
   .hudside { flex-wrap: nowrap; gap: 4px; } .hudside .pill { padding: 2px 6px; font-size: 11px; }
   .ztile { width: 26px; } .ztile small { display: none; }
@@ -376,12 +390,31 @@ button.ztile:hover { border-color: var(--ink-2); }
 .phud .avatar .face { width: 46px; height: 46px; }
 .phud .avatar .orb { min-width: 34px; height: 21px; font-size: 15px; bottom: -4px; }
 .pane .field { padding: 6px 10px; }
-.phud .hudside { flex-wrap: nowrap; }
+.phud .hudside { flex-wrap: wrap; }
 .phud .ztile, .phud .cmdz .card { width: 28px; }
 .phud .ztile small { font-size: 0; }
 .phud .oppcards { display: none; }
 .phud .who span { display: none; }
 .pane .backrow { grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr); }
+@media (max-width: 900px) {
+  .board.multi { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr) auto var(--peek); }
+  .board.multi > .control { grid-row: 4; }
+  .board.multi > .hand-spacer { grid-row: 5; }
+  .board.multi .pane { margin: 2px 3px; border-radius: 8px; }
+  .pane .field { padding: 4px; }
+  .phud { flex-wrap: wrap; row-gap: 2px; column-gap: 4px; padding: 2px 4px; }
+  .phud .hudside { flex-wrap: wrap; flex: 1 1 auto; gap: 3px; }
+  .phud .hudside.end { justify-content: flex-start; }
+  .phud .avatar { width: 34px; height: 34px; order: -1; }
+  .phud .avatar .face { width: 30px; height: 30px; }
+  .phud .avatar .orb { min-width: 28px; height: 17px; font-size: 12px; padding-inline: 4px; bottom: -2px; }
+  .phud .who b { font-size: 11.5px; max-width: 85px; }
+  .phud .btn { padding: 2px 6px !important; font-size: 11px !important; }
+  .phud .pill { padding: 1px 4px; font-size: 10px; }
+  .phud .ztile, .phud .cmdz .card { width: 22px; }
+  .phud .ztile b { font-size: 10px; padding: 0 3px; right: -3px; bottom: -3px; }
+  .phud .cmdz { gap: 3px; }
+}
 .ptag { position: absolute; right: 8px; display: flex; gap: 6px; pointer-events: none; z-index: 4; }
 .pane.pos-tl .ptag, .pane.pos-tr .ptag { bottom: 6px; }
 .pane.pos-bl .ptag, .pane.pos-br .ptag, .pane.pos-bot .ptag { top: 6px; }

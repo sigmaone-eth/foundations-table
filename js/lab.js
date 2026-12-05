@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   const { getDef, parseCost } = root.MTG;
+  const RULES_V = root.MTG_RULES_V = 4;
   const BASIC = { W: 'Plains', U: 'Island', B: 'Swamp', R: 'Mountain', G: 'Forest' };
   const deckCards = deck => [...new Set([...(deck.commander ? [deck.commander] : []), ...deck.cards])];
 
@@ -64,7 +65,7 @@
     };
   }
   function cfg(deckId, cardName, seed) {
-    return { seed: seed >>> 0, mode: 'watch', ui: true, v: 2, first: 0, maxTurns: 3, lab: { card: cardName }, setup: setup(cardName),
+    return { seed: seed >>> 0, mode: 'watch', ui: true, v: RULES_V, first: 0, maxTurns: 3, lab: { card: cardName }, setup: setup(cardName),
       seats: [{ deck: deckId, kind: 'ai', name: 'You' }, { deck: deckId, kind: 'ai', name: 'Opponent' }] };
   }
   // The demo player only ever uses the card being shown. The opponent blocks and attacks but casts nothing,

@@ -896,6 +896,7 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   console.log('simulator demos', { demos, errors, cardNotUsed: unused.length, sample: unused.slice(0, 12) });
   check('Simulator: every card plays out without errors', errors === 0 && demos > 400, { demos, errors });
   check('Simulator: nearly every card is actually used in its demo', unused.length <= demos * 0.08, unused.length);
+  check('Simulator: uses current rules version (v4)', globalThis.MTG_RULES_V === 4 && L.cfg('wretched-ranks', 'Swamp', 7).v === 4);
 }
 
 // Sound needs no browser, and reasons match what the engine allows.
@@ -903,6 +904,23 @@ function aiGame(cfg) { const g = new Game(cfg); const it = g.main(); let r = it.
   const SND = globalThis.MTG_SOUND;
   let threw = false; try { for (const n of SND.names) SND.play(n); SND.play('nothing'); } catch { threw = true; }
   check('Sound: silent and safe without a browser', !threw && SND.names.length >= 10);
+  { // Throwing AudioContext and rejected resume() must not throw or leave unhandled rejections.
+    const src = fs.readFileSync('js/sound.js', 'utf8');
+    let err = false;
+    try {
+      const box1 = { AudioContext: function () { throw new Error('blocked'); } };
+      vm.runInNewContext(src, box1);
+      box1.MTG_SOUND.play('cast');
+      let unlock;
+      const box2 = {
+        addEventListener(ev, fn) { if (ev === 'pointerdown') unlock = fn; },
+        AudioContext: function () { return { state: 'suspended', destination: {}, createGain: () => ({ gain: { value: 0 }, connect() {} }), resume: () => Promise.reject(new Error('denied')) }; },
+      };
+      vm.runInNewContext(src, box2);
+      unlock();
+    } catch { err = true; }
+    check('Sound: survives throwing AudioContext and rejected resume', !err);
+  }
   const saved = SND.state; SND.configure({ volume: 5, muted: true });
   check('Sound: volume clamped and mute kept', SND.state.volume === 1 && SND.state.muted === true);
   SND.configure(null); SND.configure(saved);
