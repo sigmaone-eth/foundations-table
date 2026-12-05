@@ -1673,6 +1673,232 @@ function ai4(games, n = 4) {
   }
 }
 
+// Computer-player decision checks (Arena, Avatar and Propaganda).
+{
+  const prio = (g, pid) => {
+    const d = { kind: 'priority', player: pid, actions: g.legalActions(pid), step: g.phase };
+    const i = AI.decide(g, d);
+    return i >= 0 ? d.actions[i] : null;
+  };
+  const playAct = (t, pid, act) => t.run(t.g.perform(pid, act), d => AI.decide(t.g, d));
+
+  // 1. Roku's Mastery: picks X to kill the best creature it can, holds when nothing is worth killing.
+  {
+    const t = new T('firebending+waterbending', 'spells+allies'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Mountain', 5);
+    const big = t.put(1, 'Giant Koi'); // 5/7 (needs 7, maxX is 3)
+    const kill = t.put(1, 'Geyser Leaper'); // 4/3 Flying (needs 3)
+    const roku = t.hand(0, "Roku's Mastery");
+    const a = prio(g, 0);
+    let chosenX = null;
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => { const ans = AI.decide(g, d); if (d.kind === 'number') chosenX = ans; return ans; });
+    check("AI Roku's Mastery: casts with exact X=3 to kill 4/3 instead of hitting 5/7",
+      a && a.id === roku.id && chosenX === 3 && kill.zone === 'gy' && big.zone === 'bf' && big.damage === 0,
+      { a, chosenX, killZone: kill.zone, bigDmg: big.damage });
+
+    const t2 = new T('firebending+waterbending', 'spells+allies'); const g2 = t2.g;
+    t2.lands(0, 'Mountain', 3);
+    g2.token(1, 'Ally'); // 1/1 token
+    t2.hand(0, "Roku's Mastery");
+    check("AI Roku's Mastery: holds when only target is a 1/1 token", prio(g2, 0) === null);
+  }
+
+  // 2. Arena pump tricks: win blocked fights (targeting the combat creature), push lethal, hold otherwise.
+  {
+    const t = new T('cat-attack', 'vampiric-hunger'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Forest', 2);
+    const home = t.put(0, 'Regal Caracal'); // 3/3 Cat lord sitting at home
+    const atk = t.put(0, 'Helpful Hunter'); // 1/1 Cat (2/2 with lord) attacking into 3/2
+    const blk = t.put(1, 'Fiendish Panda'); // 3/2
+    const gg = t.hand(0, 'Giant Growth');
+    g.phase = 'blockers'; g.combat = { attackers: [{ id: atk.id, blockers: [blk.id], blocked: true, defender: 1 }] };
+    const a = prio(g, 0);
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    check('AI combat trick: casts Giant Growth on the blocked attacker, not the bigger creature at home',
+      a && a.id === gg.id && g.pow(atk) === 5 && g.pow(home) === 3, [a, g.pow(atk), g.pow(home)]);
+
+    const t2 = new T('goblins-everywhere', 'cat-attack'); const g2 = t2.g; g2.players[0].life = 20; g2.players[1].life = 20;
+    t2.lands(0, 'Mountain', 1);
+    const atk2 = t2.put(0, 'Goblin Gang Leader'); // 2/2
+    const blk2 = t2.put(1, 'Fiendish Panda'); // 3/2 (with Storm Strike, 3/2 FS kills it and lives)
+    const ss = t2.hand(0, 'Storm Strike');
+    g2.phase = 'blockers'; g2.combat = { attackers: [{ id: atk2.id, blockers: [blk2.id], blocked: true, defender: 1 }] };
+    const a2 = prio(g2, 0);
+    if (a2) t2.run((function* () { yield* g2.perform(0, a2); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI combat trick: casts Storm Strike to win blocked fight via first strike',
+      a2 && a2.id === ss.id && g2.has(atk2, 'First strike') && g2.pow(atk2) === 3, [a2, g2.pow(atk2)]);
+
+    const t3 = new T('vampiric-hunger', 'cat-attack'); const g3 = t3.g; g3.players[0].life = 20; g3.players[1].life = 4;
+    t3.lands(0, 'Plains', 1);
+    const atk3 = t3.put(0, 'Goblin Gang Leader'); // 2/2 unblocked vs 4 life
+    const mot = t3.hand(0, 'Moment of Triumph');
+    g3.phase = 'blockers'; g3.combat = { attackers: [{ id: atk3.id, blockers: [], blocked: false, defender: 1 }] };
+    const a3 = prio(g3, 0);
+    g3.players[1].life = 15;
+    const hold3 = prio(g3, 0);
+    check('AI combat trick: casts Moment of Triumph for lethal, holds when non-lethal and unblocked',
+      a3 && a3.id === mot.id && hold3 === null, [a3, hold3]);
+  }
+
+  // 3. Goblin Surprise: holds in opp upkeep, makes Goblins at opp end step, pumps +2/+0 when attacking.
+  {
+    const t = new T('might-of-the-legion', 'cat-attack'); const g = t.g; g.players[0].life = 20; g.players[1].life = 20;
+    t.lands(0, 'Mountain', 3);
+    const gs = t.hand(0, 'Goblin Surprise');
+    g.active = 1; g.phase = 'upkeep';
+    const upkeepAct = prio(g, 0);
+    g.phase = 'end';
+    const endAct = prio(g, 0);
+    if (endAct) t.run((function* () { yield* g.perform(0, endAct); yield* t.drain(); })(), d => AI.decide(g, d));
+    const gobs = g.mine(0, o => o.name === 'Goblin').length;
+    check('AI Goblin Surprise: holds in opp upkeep, creates two Goblins at opp end step',
+      upkeepAct === null && endAct && endAct.id === gs.id && gobs === 2, { upkeepAct, endAct, gobs });
+
+    const t2 = new T('might-of-the-legion', 'cat-attack'); const g2 = t2.g; g2.players[0].life = 20; g2.players[1].life = 20;
+    t2.lands(0, 'Mountain', 3);
+    const g1 = g2.token(0, 'Goblin')[0], g2t = g2.token(0, 'Goblin')[0];
+    const gs2 = t2.hand(0, 'Goblin Surprise');
+    g2.active = 0; g2.phase = 'blockers';
+    g2.combat = { attackers: [{ id: g1.id, blockers: [], blocked: false, defender: 1 }, { id: g2t.id, blockers: [], blocked: false, defender: 1 }] };
+    const atkAct = prio(g2, 0);
+    if (atkAct) t2.run((function* () { yield* g2.perform(0, atkAct); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI Goblin Surprise: picks +2/+0 when attacking with creatures that benefit',
+      atkAct && atkAct.id === gs2.id && g2.pow(g1) === 3 && g2.pow(g2t) === 3, [atkAct, g2.pow(g1), g2.pow(g2t)]);
+  }
+
+  // 4. Bushwhack: fetches land with no foes or losing fight; fights only when winning.
+  {
+    const t = new T('path-of-power', 'cat-attack'); const g = t.g;
+    t.lands(0, 'Forest', 2);
+    const bw = t.hand(0, 'Bushwhack');
+    const a = prio(g, 0);
+    const before = g.players[0].hand.length;
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    check('AI Bushwhack: fetches a basic land when opponent has no creatures',
+      a && a.id === bw.id && g.players[0].hand.some(c => c.def.types.includes('Land')) && g.players[0].hand.length === before,
+      { a, hand: g.players[0].hand.map(c => c.name) });
+
+    const t2 = new T('path-of-power', 'cat-attack'); const g2 = t2.g;
+    t2.lands(0, 'Forest', 2);
+    const small = g2.token(0, 'Goblin')[0]; // 1/1
+    const huge = t2.put(1, 'Ghalta, Primal Hunger'); // 12/12
+    const bw2 = t2.hand(0, 'Bushwhack');
+    const a2 = prio(g2, 0);
+    if (a2) t2.run((function* () { yield* g2.perform(0, a2); yield* t2.drain(); })(), d => AI.decide(g2, d));
+    check('AI Bushwhack: fetches a land instead of fighting a 12/12 with a 1/1',
+      a2 && a2.id === bw2.id && small.zone === 'bf' && huge.zone === 'bf' && huge.damage === 0,
+      { a2, smallZone: small.zone, hugeDmg: huge.damage });
+
+    const t3 = new T('path-of-power', 'cat-attack'); const g3 = t3.g;
+    t3.lands(0, 'Forest', 4);
+    const big = t3.put(0, 'Giant Cindermaw'); // 4/3
+    const foe = t3.put(1, 'Goblin Gang Leader'); // 2/2
+    const bw3 = t3.hand(0, 'Bushwhack');
+    const a3 = prio(g3, 0);
+    if (a3) t3.run((function* () { yield* g3.perform(0, a3); yield* t3.drain(); })(), d => AI.decide(g3, d));
+    check('AI Bushwhack: fights when its creature kills the foe and survives',
+      a3 && a3.id === bw3.id && big.zone === 'bf' && foe.zone === 'gy', { a3, bigZone: big.zone, foeZone: foe.zone });
+  }
+
+  // 5. Avatar waterbending abilities, Path to Redemption, and Purple Pentapus.
+  {
+    const t = new T('firebending+waterbending', 'spells+allies'); const g = t.g;
+    t.lands(0, 'Island', 3);
+    const fw = t.put(0, 'Flexible Waterbender');
+    g.phase = 'blockers'; g.combat = { attackers: [{ id: fw.id, blockers: [], blocked: false, defender: 1 }] };
+    const a = prio(g, 0);
+    if (a) t.run((function* () { yield* g.perform(0, a); yield* t.drain(); })(), d => AI.decide(g, d));
+    const second = prio(g, 0);
+    check('AI Flexible Waterbender: activates base 5/2 when attacking unblocked, and not twice',
+      a && a.type === 'ability' && a.id === fw.id && g.pow(fw) === 5 && g.tou(fw) === 2 && second === null,
+      { a, pt: [g.pow(fw), g.tou(fw)], second });
+
+    const t2 = new T('spells+allies', 'firebending+waterbending'); const g2 = t2.g;
+    t2.lands(0, 'Island', 4);
+    const gl = t2.put(0, 'Geyser Leaper');
+    t2.hand(0, 'Island');
+    g2.active = 1; g2.phase = 'end';
+    const a2 = prio(g2, 0);
+    check('AI Geyser Leaper: activates loot ability at opponent end step', a2 && a2.type === 'ability' && a2.id === gl.id, a2);
+
+    const t3 = new T('firebending+waterbending', 'spells+allies'); const g3 = t3.g;
+    t3.lands(0, 'Island', 3);
+    const koi = t3.put(0, 'Giant Koi');
+    t3.put(1, 'Geyser Leaper'); // untapped blocker
+    g3.active = 0; g3.phase = 'begincombat';
+    const a3 = prio(g3, 0);
+    check('AI Giant Koi: activates unblockable before attackers when foe has a blocker', a3 && a3.type === 'ability' && a3.id === koi.id, a3);
+    // With only 2 lands and no other creature/artifact, Giant Koi must not tap itself.
+    const t3b = new T('firebending+waterbending', 'spells+allies'); const g3b = t3b.g;
+    t3b.lands(0, 'Island', 2);
+    t3b.put(0, 'Giant Koi');
+    t3b.put(1, 'Geyser Leaper');
+    g3b.active = 0; g3b.phase = 'begincombat';
+    check('AI Giant Koi: skips waterbend if it would have to tap itself', prio(g3b, 0) === null);
+
+    const t4 = new T('aang-tutorial+earthbending', 'spells+allies'); const g4 = t4.g;
+    t4.lands(0, 'Plains', 5);
+    const smallFoe = g4.token(1, 'Ally')[0], bigFoe = t4.put(1, 'Giant Koi');
+    const p1 = t4.put(0, 'Path to Redemption'), p2 = t4.put(0, 'Path to Redemption');
+    g4.attach(p1, smallFoe); g4.attach(p2, bigFoe);
+    g4.active = 0; g4.phase = 'main2';
+    const a4 = prio(g4, 0);
+    check('AI Path to Redemption: activates exile ability in main2 on the best enchanted target',
+      a4 && a4.type === 'ability' && a4.id === p2.id, a4);
+
+    const t5 = new T('attacking+counters', 'spells+allies'); const g5 = t5.g;
+    t5.lands(0, 'Swamp', 3);
+    t5.put(0, 'Geyser Leaper');
+    const pp = t5.gy(0, 'Purple Pentapus');
+    g5.active = 1; g5.phase = 'end';
+    const a5 = prio(g5, 0);
+    check('AI Purple Pentapus: returns from graveyard at opponent end step', a5 && a5.type === 'ability' && a5.id === pp.id, a5);
+  }
+
+  // 6. Modes AI: picks every positive free mode (Azula Always Lies), keeps minimum when extra modes cost extra.
+  {
+    const t = new T('attacking+counters', 'spells+allies'); const g = t.g; g.cfg.v = 5;
+    t.lands(0, 'Swamp', 2);
+    const mine = t.put(0, 'Geyser Leaper');
+    const foe = t.put(1, 'Flexible Waterbender');
+    const az = t.hand(0, 'Azula Always Lies');
+    let pickedModes = null;
+    t.cast(0, az, d => { const ans = AI.decide(g, d); if (d.ai === 'modes') pickedModes = ans; return ans; });
+    check('AI Modes: picks both free modes of Azula Always Lies',
+      pickedModes && pickedModes.length === 2 && (mine.counters['+1/+1'] || 0) === 1 && g.pow(foe) === 1,
+      { pickedModes, mineCnt: mine.counters['+1/+1'], foePow: g.pow(foe) });
+
+    const t2 = new T('tramplesaurus-rex', 'keen-engineering'); const g2 = t2.g; g2.cfg.v = 5;
+    t2.lands(0, 'Forest', 5);
+    t2.put(1, 'Sol Ring'); t2.put(1, 'Propaganda');
+    const cr = t2.hand(0, 'Collective Resistance');
+    let crModes = null;
+    t2.cast(0, cr, d => { const ans = AI.decide(g2, d); if (d.ai === 'modes') crModes = ans; return ans; });
+    check('AI Modes: escalatable spell does not pay extra for additional modes automatically',
+      crModes && crModes.length === 1, crModes);
+  }
+
+  // 7. Forced attackers under Propaganda: obeys dec.must instead of g.has(o, 'MustAttack').
+  {
+    const t = new T('keen-engineering', 'tramplesaurus-rex'); const g = t.g; g.cfg.v = 5;
+    t.lands(0, 'Island', 2);
+    const jug = t.put(0, 'Darksteel Juggernaut'); // MustAttack
+    t.put(1, 'Propaganda');
+    t.put(1, 'Ghalta, Primal Hunger'); // 12/12 blocker
+    const ans = AI.decide(g, { kind: 'attackers', player: 0, options: [jug.id], must: [], tax: 2, taxBy: { 1: 2 }, mana: 2, defenders: [1], defender: 1 });
+    check('AI Propaganda: does not pay tax to throw a MustAttack creature into a huge blocker', ans.length === 0, ans);
+
+    const t4 = new T4(), g4 = t4.g; g4.cfg.v = 5;
+    t4.lands(0, 'Island', 2);
+    const jug4 = t4.put(0, 'Darksteel Juggernaut');
+    t4.put(1, 'Propaganda'); t4.put(1, 'Ghalta, Primal Hunger');
+    const ans4 = AI.decide(g4, { kind: 'attackers', player: 0, options: [jug4.id], must: [jug4.id], tax: 2, taxBy: { 1: 2, 2: 0, 3: 0 }, mana: 2, defenders: [1, 2, 3], defender: 1 });
+    check('AI 4P Propaganda: sends MustAttack creature to an untaxed opponent instead of taxed Ghalta',
+      ans4.length === 1 && ans4[0][0] === jug4.id && ans4[0][1] !== 1, ans4);
+  }
+  void playAct;
+}
+
 console.log('fuzz 4 players', fuzz4(+(process.argv[3] || 100)));
 console.log('computer 4 players', ai4(+(process.argv[4] || 40)));
 console.log('fuzz 3 players', fuzz4(+(process.argv[3] || 100), 3));

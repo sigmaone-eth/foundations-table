@@ -73,7 +73,7 @@
     'Goring Ceratops': { triggers: [attacks(function* (g, c) { g.addTemp(g.creatures(c.controller).filter(o => o !== c.src), { kw: ['Double strike'] }); })] },
     'Pacifism': { spell: { targets: [T.foe] }, statics: [{ f: eq, kw: ['CantAttack', 'CantBlock'] }] },
     'Angelic Reward': { spell: { targets: [T.mine] }, statics: [{ f: eq, pt: [3, 3], kw: ['Flying'] }] },
-    'Tactical Advantage': { spell: { ai: (g, pid) => (g.phase === 'blockers' && g.combat && g.creatures(pid).some(o => g.blocking(o) || (g.attackEntry(o) || {}).blocked) ? 5 : -1), targets: [{ text: 'Choose a blocking or blocked creature you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && (g.blocking(o) || !!(g.attackEntry(o) || {}).blocked), ai: 'good' }], *run(g, c) { g.pump(c.t[0], 2, 2); } } },
+    'Tactical Advantage': { spell: { ai: 'protect', targets: [{ text: 'Choose a blocking or blocked creature you control.', f: (g, o, c) => isC(g, o) && o.controller === c.controller && (g.blocking(o) || !!(g.attackEntry(o) || {}).blocked), ai: 'good' }], *run(g, c) { g.pump(c.t[0], 2, 2); } } },
     'Confront the Assault': { castIf: (g, card, pid) => !!g.combat && g.combat.attackers.some(e => (e.defender ?? g.opp(g.active)) === pid), spell: { ai: (g, pid) => (g.combat && g.active !== pid ? 6 : -1), *run(g, c) { g.token(c.controller, 'Spirit', 3); } } },
     'Bond of Discipline': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'main1' && g.oppCreatures(pid).length >= 2 ? 7 : -1), *run(g, c) { for (const o of g.oppCreatures(c.controller)) g.tap(o); g.addTemp(g.creatures(c.controller), { kw: ['Lifelink'] }); } } },
   });
@@ -308,10 +308,10 @@
       g.say(`${p.name} reveals ${card.name} and puts it into hand.`);
     } }] },
     'Vizier of the Menagerie': { topCast: (g, top) => crC(top) },
-    'Bulk Up': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'blockers' && g.combat && g.combat.attackers.some(e => !e.blocked) ? 6 : -1), targets: [T.pump], *run(g, c) { const o = c.t[0]; if (o) g.pump(o, Math.max(0, g.pow(o)), 0); } } },
+    'Bulk Up': { spell: { ai: 'combatTrick', targets: [T.pump], *run(g, c) { const o = c.t[0]; if (o) g.pump(o, Math.max(0, g.pow(o)), 0); } } },
     'Scorching Dragonfire': { spell: { targets: [T.creature], *run(g, c) { const o = c.t[0]; if (o) { o.exileIfDiesTurn = g.turnNo; g.dmg(c.src, o, 3); } } } },
     'Snakeskin Veil': { spell: { ai: 'protect', targets: [T.mine], *run(g, c) { const o = c.t[0]; if (o) { g.addCounter(o, '+1/+1'); g.grant(o, ['Hexproof']); } } } },
-    'Bushwhack': { spell: { modes: [{ text: 'Search for a basic land card', *run(g, c) { yield* g.search(c.controller, x => x.def.supers.includes('Basic') && x.def.types.includes('Land'), 'Choose a basic land card.'); } }, { text: 'Your creature fights one you don\'t control', targets: [T.mine, T.foe], *run(g, c) { const [a, b] = c.t.filter(Boolean); if (a && b) g.fight(a, b); } }] } },
+    'Bushwhack': { spell: { ai: 'bushwhack', modes: [{ text: 'Search for a basic land card', ai: 'landSearch', *run(g, c) { yield* g.search(c.controller, x => x.def.supers.includes('Basic') && x.def.types.includes('Land'), 'Choose a basic land card.'); } }, { text: 'Your creature fights one you don\'t control', ai: 'fight', targets: [{ ...T.mine, ai: 'fightMine' }, { ...T.foe, ai: 'fightFoe' }], *run(g, c) { const [a, b] = c.t.filter(Boolean); if (a && b) g.fight(a, b); } }] } },
     'Felling Blow': { spell: { ai: 'bite', targets: [T.mine, T.foe], *run(g, c) { const a = c.t[0]; if (a) g.addCounter(a, '+1/+1'); fightTarget(g, a, c.t[1]); } } },
   });
 
@@ -422,7 +422,7 @@
     'Frenzied Goblin': { triggers: [attacks(function* (g, c) { const o = c.t[0]; const cost = MTG.parseCost('{R}'); if (o && g.canPay(c.controller, cost) && (yield* g.may(c.controller, `Frenzied Goblin: pay {R} so ${o.name} can't block?`, { ai: 'yes' }))) { g.pay(c.controller, cost); g.grant(o, ['CantBlock']); } }, { targets: [opt(T.foe)] })] },
     'Krenko, Mob Boss': { abilities: [{ tap: true, text: 'Create a Goblin for each Goblin', *run(g, c) { g.token(c.controller, 'Goblin', g.count(c.controller, o => isC(g, o) && goblin(g, o))); }, ai: () => 7 }] },
     'Resolute Reinforcements': { triggers: [etb(function* (g, c) { g.token(c.controller, 'Soldier W'); })] },
-    'Goblin Surprise': { spell: { modes: [{ text: 'Creatures you control get +2/+0', *run(g, c) { pumpTeam(g, c.controller, 2, 0); } }, { text: 'Create two 1/1 Goblins', *run(g, c) { g.token(c.controller, 'Goblin', 2); } }] } },
+    'Goblin Surprise': { spell: { ai: 'goblinSurprise', modes: [{ text: 'Creatures you control get +2/+0', ai: 'pumpTeam2', *run(g, c) { pumpTeam(g, c.controller, 2, 0); } }, { text: 'Create two 1/1 Goblins', ai: 'token', *run(g, c) { g.token(c.controller, 'Goblin', 2); } }] } },
     'Dragon Fodder': { spell: { ai: 'token', *run(g, c) { g.token(c.controller, 'Goblin', 2); } } },
     'Heroic Reinforcements': { spell: { ai: (g, pid) => (g.active === pid && g.phase === 'main1' ? 7 : -1), *run(g, c) { g.token(c.controller, 'Soldier W', 2); g.addTemp(g.creatures(c.controller), { pt: [1, 1], kw: ['Haste'] }); } } },
     'Release the Dogs': { spell: { ai: 'token', *run(g, c) { g.token(c.controller, 'Dog', 4); } } },
