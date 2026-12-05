@@ -1,0 +1,14 @@
+// Set ADMIN_PASSWORD with npx wrangler secret put ADMIN_PASSWORD.
+// Deploy from api/ with npx wrangler deploy.
+{
+  "name": "foundations-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "foundations-api", "database_id": "REPLACE_ME" }
+  ],
+  "kv_namespaces": [
+    { "binding": "SHOTS", "id": "REPLACE_ME" }
+  ]
+}
