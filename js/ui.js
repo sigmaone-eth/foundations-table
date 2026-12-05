@@ -10,6 +10,7 @@
   const DECK_BLURB = { 'calling-all-angels': 'Flying Angels and big life swings', 'keen-engineering': 'Artifacts and a swarm of Thopters', 'wretched-ranks': 'Zombie hordes and sacrifice', 'reign-of-dragons': 'Ramp into huge Dragons', 'tramplesaurus-rex': 'Giant Dinosaurs with trample' };
   const RULES_V = globalThis.MTG_RULES_V || 4;
   const PHASE_SHORT = { upkeep: 'UP', draw: 'DR', main1: 'M1', begincombat: 'CB', attackers: 'AT', blockers: 'BL', damage: 'DM', main2: 'M2', end: 'EN' };
+  const PHASE_PHONE = { upkeep: 'Upkeep', draw: 'Draw', main1: 'Main 1', begincombat: 'Combat', attackers: 'Attackers', blockers: 'Blockers', damage: 'Damage', main2: 'Main 2', end: 'End' };
   const PHASE_LABEL = [['upkeep', 'Upkeep'], ['draw', 'Draw'], ['main1', 'Main 1'], ['begincombat', 'Beginning of combat'], ['attackers', 'Declare attackers'], ['blockers', 'Declare blockers'], ['damage', 'Combat damage'], ['main2', 'Main 2'], ['end', 'End step']];
   const PHASE_NAME = { untap: 'untap step', upkeep: 'upkeep step', draw: 'draw step', main1: 'first main phase', begincombat: 'beginning of combat', attackers: 'declare attackers step', blockers: 'declare blockers step', damage: 'combat damage step', endcombat: 'end of combat', main2: 'second main phase', end: 'end step', cleanup: 'cleanup step' };
   const phaseName = p => PHASE_NAME[p] || p;
@@ -28,7 +29,7 @@
       MTG_IMAGES[k] = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
     }
     const first = Object.keys(list)[0];
-    if (first && blobOk) { const probe = new Image(); probe.onerror = () => { blobOk = false; for (const [k, b] of Object.entries(rawImg)) MTG_IMAGES[k] = `data:image/jpeg;base64,${b}`; if (S.screen === 'menu' || S.screen === 'intro') (S.screen === 'menu' ? menu : intro)(); else if (S.screen === 'game') { for (const id of ['landsT', 'othersT', 'crT', 'landsM', 'othersM', 'crM', 'handbar']) { const e = $('#' + id); if (e) e._html = null; } render(); } }; probe.src = MTG_IMAGES[first]; }
+    if (first && blobOk) { const probe = new Image(); probe.onerror = () => { blobOk = false; for (const [k, b] of Object.entries(rawImg)) MTG_IMAGES[k] = `data:image/jpeg;base64,${b}`; if (S.screen === 'menu' || S.screen === 'intro') (S.screen === 'menu' ? menu : intro)(); else if (S.screen === 'game') { for (const id of ['hudT', 'hudM', 'hudP0', 'hudP1', 'hudP2', 'hudP3', 'landsT', 'othersT', 'crT', 'landsM', 'othersM', 'crM', 'handbar', 'feed', 'stackview']) { const e = $('#' + id); if (e) e._html = null; } render(); } }; probe.src = MTG_IMAGES[first]; }
   };
   function loadBundle(name) {
     return (imgBundles[name] = imgBundles[name] || new Promise((ok, no) => { const s = document.createElement('script'); s.src = name.startsWith('arena:') ? `data/arena-img-${name.slice(6)}.js` : `data/avatar-img-${name}.js`; s.onload = ok; s.onerror = () => { delete imgBundles[name]; no(new Error('Could not load ' + name)); }; document.head.appendChild(s); }));
@@ -110,6 +111,14 @@
   const ARENA_ART = ['goblins-everywhere', 'arcane-aerialists', 'cat-attack'].map(id => MTG_ARENA[id].face);
   // A save from a pack list that no longer exists can't be resumed.
   const savedGame = () => { const v = store.get('ft-save'); if (!v) return null; try { v.cfg.seats.forEach(s => deckOf(s.deck)); return v; } catch { store.del('ft-save'); return null; } };
+  function resumeCard(saved) {
+    if (!saved) return '';
+    const seats = saved.cfg && saved.cfg.seats ? saved.cfg.seats : [];
+    const fallback = seats.length ? `${deckNameOf(seats[0].deck)} vs ${seats.slice(1).map(x => deckNameOf(x.deck)).join(', ')}` : 'Saved game';
+    const info = saved.label || fallback;
+    const modeTag = saved.cfg && saved.cfg.mode === 'physical' ? 'Physical deck · ' : '';
+    return `<div class="resumecard"><div class="resumemeta"><strong>Continue your game</strong><span>${modeTag}${esc(info)}</span></div><button class="cta" id="resume">Continue</button></div>`;
+  }
   const clearAppHandlers = () => { app.oncontextmenu = app.onmouseover = app.onmouseout = app.onmousemove = app.ontouchstart = app.ontouchend = app.ontouchmove = app.onchange = null; };
   // ---------- Intro ----------
   function intro() {
@@ -120,12 +129,12 @@
     const found = ['Ghoulcaller Gisa', 'Giada, Font of Hope', 'Ghalta, Primal Hunger'].map(n => `<img src="${imgOf(n)}" alt="">`).join('');
     app.innerHTML = `<div class="menu"><div class="menu-inner">
       <div class="brand"><div class="brandtop"><h1>Foundations Table</h1><div class="brandbtns"><button class="ghost" id="snd">${soundLabel()}</button><button class="ghost" id="stats">My stats (${Stats.list.length})</button></div></div><p>Choose what you want to play.</p></div>
+      ${resumeCard(saved)}
       <div class="setpick">
         <button class="setcard" data-set="foundations"><div class="setfan">${found}</div><h2>Foundations Commander</h2><p>Five ready-made 100-card decks. Commander for two to four players: 40 life, the command zone, commander tax and 21 commander damage.</p></button>
         <button class="setcard" data-set="avatar"><div class="setfan">${avatarArt}</div><h2>Avatar: The Last Airbender</h2><p>Beginner Box. Ten 20-card packs, two of each color. Pick any two and shuffle them into a 40-card deck, then play at 20 life.</p></button>
         <button class="setcard" data-set="arena"><div class="setfan">${ARENA_ART.map(n => `<img src="${MTG_IMAGES[n] || ''}" alt="">`).join('')}</div><h2>MTG Arena starter decks</h2><p>Fifteen ready-made 60-card decks from MTG Arena: five single-color and ten two-color. Play at 20 life, for two to four players.</p></button>
       </div>
-      ${saved ? `<div class="start-row"><button class="ghost" id="resume">Resume ${esc(saved.label || 'saved game')}</button></div>` : ''}
       <p class="fineprint">Unofficial fan project for personal play. Card names, text and images belong to Wizards of the Coast. Card data and images come from Scryfall. Not affiliated with or endorsed by Wizards of the Coast.</p>
     </div></div>`;
     app.onclick = e => {
@@ -133,7 +142,7 @@
       if (s) { S.set = s.dataset.set; store.set('ft-set', S.set); return menu(); }
       if (e.target.id === 'stats') return statsScreen();
       if (e.target.id === 'snd') return toggleMute();
-      if (e.target.id === 'resume') return resume(saved);
+      if (e.target.closest('#resume')) return resume(saved);
     };
     loadBundle('faces').then(() => { if (S.screen === 'intro') $$('.setcard[data-set=avatar] .setfan img').forEach((im, i) => { im.src = MTG_IMAGES[AVATAR_ART[i]] || ''; }); }).catch(() => {});
     loadBundle('arena:faces').then(() => { if (S.screen === 'intro') $$('.setcard[data-set=arena] .setfan img').forEach((im, i) => { im.src = MTG_IMAGES[ARENA_ART[i]] || ''; }); }).catch(() => {});
@@ -145,7 +154,7 @@
     const list = Object.values(MTG_PACKS);
     const slot = i => (picks[i] ? `<span class="slot">${esc(MTG_PACKS[picks[i]].title)}</span>` : '<span class="slot empty">Choose a pack</span>');
     return `<div class="seat-row"><h3>${label}<small>${picks.length === 2 ? `${deckOf(picks.join('+')).cards.length} cards, 20 life` : 'Pick two packs to shuffle together'}</small></h3>
-      <div class="jumpsum">${slot(0)}<span>+</span>${slot(1)}<button class="ghost" style="padding:5px 10px;font-size:13px" data-rand="${seat}">Random</button></div>
+      <div class="jumpsum">${slot(0)}<span>+</span>${slot(1)}<button class="ghost sm" data-rand="${seat}">Random</button></div>
       <div class="packs">${list.map(tile).join('')}</div>${muPanel(seat)}</div>`;
   }
   // Simulated results for the two packs a seat picked (data/avatar-matchups.js, from tools/matrix.mjs).
@@ -221,10 +230,11 @@
       : `<div class="decks">${deckIds().map(id => deckBtn(id, s)).join('')}</div>`;
     app.innerHTML = `<div class="menu"><div class="menu-inner">
       <div class="brand"><div class="brandtop"><h1>${avatar ? 'Avatar Beginner Box' : arenaSet() ? 'MTG Arena starter decks' : 'Foundations Commander'}</h1><div class="brandbtns"><button class="ghost" id="setback">Change set</button>${avatar && window.MTG_MATCHUPS ? '<button class="ghost" id="matchups">Pack matchups</button>' : ''}${!avatar && !arenaSet() && window.MTG_FND_MATCHUPS ? '<button class="ghost" id="fndmatchups">Deck matchups</button>' : ''}<button class="ghost" id="snd">${soundLabel()}</button><button class="ghost" id="stats">My stats (${Stats.list.length})</button></div></div><p>${avatar ? 'There are two packs of each color. Each player picks any two, which shuffle into one 40-card deck, and starts at 20 life.' : arenaSet() ? 'The fifteen 60-card starter decks from MTG Arena: five single-color decks and ten two-color decks. Each player starts at 20 life.' : 'All five Foundations Commander decks with full 100-card lists, played under Commander rules for two to four players: 40 life, the command zone, commander tax and 21 commander damage.'}</p></div>
+      ${resumeCard(saved)}
       <div class="modes">${MODES.map(m => `<button class="mode ${S.mode === m.id ? 'on' : ''}" data-mode="${m.id}" aria-pressed="${S.mode === m.id}"><b>${m.t}</b><span>${m.d}</span></button>`).join('')}</div>
-      ${!avatar && ['digital', 'watch', 'batch'].includes(S.mode) ? `<div class="playersrow"><span>Players</span><div class="tabs">${[[2, 'Two'], [3, 'Three'], [4, 'Four']].map(([n, t]) => `<button class="${S.players === n ? 'on' : ''}" data-players="${n}" aria-pressed="${S.players === n}">${t}</button>`).join('')}</div>${multiOn() ? `<small>Pick a deck for every seat below. A deck can sit at more than one seat.</small><button class="ghost" id="randDecks" style="padding:5px 10px;font-size:13px">${S.mode === 'digital' ? 'Random computer decks' : 'Random decks'}</button>` : ''}</div>` : ''}
+      ${!avatar && ['digital', 'watch', 'batch'].includes(S.mode) ? `<div class="playersrow"><span>Players</span><div class="tabs">${[[2, 'Two'], [3, 'Three'], [4, 'Four']].map(([n, t]) => `<button class="${S.players === n ? 'on' : ''}" data-players="${n}" aria-pressed="${S.players === n}">${t}</button>`).join('')}</div>${multiOn() ? `<small>Pick a deck for every seat below. A deck can sit at more than one seat.</small><button class="ghost sm" id="randDecks">${S.mode === 'digital' ? 'Random computer decks' : 'Random decks'}</button>` : ''}</div>` : ''}
       <div class="seats">${avatar ? seats.map(s => jumpSeat(s, seatLabel[s].replace('Your physical deck', 'Your real packs').replace('Your deck', 'Your packs').replace('Computer plays', 'Computer packs'))).join('') : seats.map(s => `<div class="seat-row"><h3>${seatLabel[s]}<small>${deckPip(curDecks()[s])}${esc(deckNameOf(curDecks()[s]))}</small></h3>${deckRows(s)}${fndPanel(s)}</div>`).join('')}</div>
-      ${S.mode === 'batch' ? `<div class="simbox" id="simbox"><div class="start-row"><label>Games <input id="simN" type="number" min="10" max="2000" value="${S.simN || 100}" style="width:90px"></label><button class="cta" id="simGo" ${ready ? '' : 'data-notready="1" disabled style="opacity:.5;cursor:default"'}>${!ready ? 'Pick two packs for each deck' : multiOn() ? `Run this ${simIds.length}-player table` : `Run ${esc(deckNameOf(simIds[0]))} vs ${esc(deckNameOf(simIds[1]))}`}</button>${multiOn() && arenaSet() ? '' : `<button class="ghost" id="simAll">${avatar ? 'Rank all 45 pack pairs' : arenaSet() ? 'Rank all 15 decks' : multiOn() ? `Run every ${S.players}-deck table (${tablesOf(S.players).length})` : 'Run all ten pairings'}</button>`}<button class="ghost" id="simStop" style="display:none">Stop</button></div>${multiOn() ? '<p class="fineprint" style="margin:0">Seats rotate every game, so each deck sits in each position equally. Every table is a different set of decks.</p>' : ''}${arenaSet() && !multiOn() ? '<p class="fineprint" style="margin:0">Ranking plays each of the 15 decks against random other decks, the number of games above each.</p>' : ''}${avatar ? '<p class="fineprint" style="margin:0">Ranking plays each of the 45 two-pack decks against random other pairs, the number of games above each. 100 games each takes about three minutes.</p>' : ''}<div class="sim-wrap" id="simOut">${(avatar ? S.simHtmlA : multiOn() ? S.simHtmlM : arenaSet() ? S.simHtmlR : S.simHtml) || '<span style="color:var(--ink-2)">Results appear here. A hundred games take a few seconds.</span>'}</div></div>` : `<div class="start-row"><button class="cta" id="go" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? (lab ? 'Pick two packs' : 'Pick two packs for each player') : lab ? 'Open the simulator' : S.mode === 'watch' ? 'Start the match' : 'Start the game'}</button>${saved ? `<button class="ghost" id="resume">Resume ${esc(saved.label || 'saved game')}</button>` : ''}</div>`}
+      ${S.mode === 'batch' ? `<div class="simbox" id="simbox"><div class="start-row"><label>Games <input id="simN" type="number" min="10" max="2000" value="${S.simN || 100}" style="width:90px"></label><button class="cta" id="simGo" ${ready ? '' : 'data-notready="1" disabled style="opacity:.5;cursor:default"'}>${!ready ? 'Pick two packs for each deck' : multiOn() ? `Run this ${simIds.length}-player table` : `Run ${esc(deckNameOf(simIds[0]))} vs ${esc(deckNameOf(simIds[1]))}`}</button>${multiOn() && arenaSet() ? '' : `<button class="ghost" id="simAll">${avatar ? 'Rank all 45 pack pairs' : arenaSet() ? 'Rank all 15 decks' : multiOn() ? `Run every ${S.players}-deck table (${tablesOf(S.players).length})` : 'Run all ten pairings'}</button>`}<button class="ghost" id="simStop" style="display:none">Stop</button></div>${multiOn() ? '<p class="fineprint" style="margin:0">Seats rotate every game, so each deck sits in each position equally. Every table is a different set of decks.</p>' : ''}${arenaSet() && !multiOn() ? '<p class="fineprint" style="margin:0">Ranking plays each of the 15 decks against random other decks, the number of games above each.</p>' : ''}${avatar ? '<p class="fineprint" style="margin:0">Ranking plays each of the 45 two-pack decks against random other pairs, the number of games above each. 100 games each takes about three minutes.</p>' : ''}<div class="sim-wrap" id="simOut">${(avatar ? S.simHtmlA : multiOn() ? S.simHtmlM : arenaSet() ? S.simHtmlR : S.simHtml) || '<span style="color:var(--ink-2)">Results appear here. A hundred games take a few seconds.</span>'}</div></div>` : `<div class="start-row"><button class="cta" id="go" ${ready ? '' : 'disabled style="opacity:.5;cursor:default"'}>${!ready ? (lab ? 'Pick two packs' : 'Pick two packs for each player') : lab ? 'Open the simulator' : S.mode === 'watch' ? 'Start the match' : 'Start the game'}</button></div>`}
       <p class="fineprint">Unofficial fan project for personal play. Card names, text and images belong to Wizards of the Coast. Card data and images come from Scryfall. Not affiliated with or endorsed by Wizards of the Coast.</p>
     </div></div>`;
     app.onclick = e => {
@@ -242,7 +252,7 @@
       if (e.target.id === 'stats') return statsScreen();
       if (e.target.id === 'snd') return toggleMute();
       if (e.target.id === 'go') return ready && (lab ? labStart() : startGame());
-      if (e.target.id === 'resume') return resume(saved);
+      if (e.target.closest('#resume')) return resume(saved);
       if (e.target.id === 'simStop') return stopBatch();
       if (e.target.id === 'simGo' && multiOn()) return runMulti([simIds]);
       if (e.target.id === 'simAll' && arenaSet()) return runBatch(deckIds().map(id => [id, null]));
@@ -591,7 +601,7 @@
   function boot(cfg, answers, manual = []) {
     stopShow();
     if (cfg.mode !== 'watch' || cfg.lab) G.speed = 1;
-    Object.assign(G, { feed: [], recorded: false, meOut: false, outSeen: false, pin: null, atkTo: new Map(), dec: null, picks: [], pending: null, notices: [], seenNotice: 0, paused: !!cfg.lab, passMode: null, actionStart: null, holdOnce: false });
+    Object.assign(G, { feed: [], recorded: false, meOut: false, outSeen: false, pin: null, atkTo: new Map(), dec: null, picks: [], pending: null, notices: [], seenNotice: 0, paused: !!cfg.lab, passMode: null, actionStart: null, holdOnce: false, hasBlockerShift: false });
     // A save that no longer replays would fail on every Resume, so it is dropped with a message.
     try { MTG_UNDO.load(G, cfg, answers, manual); } catch (e) { console.error(e); const owned = ownsSave(cfg); if (owned) store.del('ft-save'); return engineFailed(owned ? 'This saved game could not be loaded, so it was removed.' : 'This game could not be loaded.'); }
     G.me = 0; S.screen = 'game';
@@ -607,6 +617,11 @@
     if (G.g.over || (G.g.multi && G.g.players[G.me].out)) { clearSave(); return; }
     store.set('ft-save', { cfg: G.cfg, answers: G.answers, manual: G.manual, label: `${deckNameOf(G.cfg.seats[0].deck)} vs ${G.cfg.seats.slice(1).map(x => deckNameOf(x.deck)).join(', ')}, turn ${G.g.turnNo}` });
   }
+  function saveOnLeave() {
+    if (S.screen === 'game' && G.g && G.cfg && !G.replay && G.cfg.mode !== 'watch' && !G.cfg.lab && !G.g.over && !G.meOut && !(G.g.multi && G.g.players[G.me] && G.g.players[G.me].out)) save();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveOnLeave(); });
+  addEventListener('pagehide', saveOnLeave);
   const feed = a => {
     try { MTG_UNDO.feed(G, a, human(G.r.value.player)); }
     catch (e) { console.error(e); G.r = { done: true }; G.dec = null; engineFailed('The rules engine hit an error and this game cannot continue.'); throw e; }
@@ -783,7 +798,7 @@
     for (const pid of only === undefined ? G.g.players.map(p => p.id) : [only]) {
       if (G.lifeTimer[pid] || G.lifeShown[pid] === G.g.players[pid].life) continue;
       const flash = G.g.players[pid].life < G.lifeShown[pid] ? 'hit' : 'heal';
-      const paint = () => { for (const a of document.querySelectorAll(`[data-orb="${pid}"]`)) { $('.orb', a).textContent = G.lifeShown[pid]; a.classList.remove('hit', 'heal'); if (G.lifeFlash[pid]) a.classList.add(G.lifeFlash[pid]); } };
+      const paint = () => { for (const a of document.querySelectorAll(`[data-orb="${pid}"]`)) { $('.orb', a).textContent = G.lifeShown[pid]; a.classList.remove('hit', 'heal'); if (G.lifeFlash[pid]) a.classList.add(G.lifeFlash[pid]); const h = a.closest('.hud'); if (h) h._html = null; } };
       G.lifeFlash[pid] = flash; paint();
       const steps = Math.max(1, Math.min(14, Math.abs(G.g.players[pid].life - G.lifeShown[pid])));
       G.lifeTimer[pid] = setInterval(() => {
@@ -846,12 +861,13 @@
     if (!o || !from || !to || from.width <= 0 || to.width <= 0 || reducedMotion() || ms <= 0) { reveal(); return null; }
     const g = document.createElement('img'); g.className = 'flyer'; g.src = imgOf(o); g.alt = '';
     if (opts.beat) g.dataset.beat = '1';
-    const h = from.width * (680 / 488);
-    Object.assign(g.style, { left: from.left + 'px', top: (from.top + (from.height - h) / 2) + 'px', width: from.width + 'px' });
+    const h = from.width * (680 / 488), top = from.top + (from.height - h) / 2;
+    Object.assign(g.style, { left: from.left + 'px', top: top + 'px', width: from.width + 'px' });
     if (opts.hideEl) opts.hideEl.style.visibility = 'hidden';
     g._reveal = reveal;
     document.body.appendChild(g);
-    const anim = motion(g, [{ transform: 'none', opacity: 1 }, { transform: fromTo(g.getBoundingClientRect(), to), opacity: opts.fade ? 0 : 1 }], ms, EASE);
+    const gBox = { left: from.left, top, width: from.width, height: h };
+    const anim = motion(g, [{ transform: 'none', opacity: 1 }, { transform: fromTo(gBox, to), opacity: opts.fade ? 0 : 1 }], ms, EASE);
     const finish = () => { if (g._reveal) { g._reveal(); g._reveal = null; } g.remove(); };
     if (anim) { anim.onfinish = finish; anim.oncancel = finish; } else finish();
     return g;
@@ -913,7 +929,7 @@
   }
   function answer(a) {
     const was = G.dec;
-    closePop(); G.dec = null; G.picks = []; G.pending = null;
+    closePop(); clearRaised(); G.dec = null; G.picks = []; G.pending = null;
     if (G.fc === 'temp' && was && was.kind === 'priority' && a === -1) { G.fc = null; syncManualPay(); }
     feed(a);
     if (!consumeFx()) pump();
@@ -984,7 +1000,7 @@
     const names = MTG_LAB.deckCards(deckOf(G.lab.deck)).sort((a, b) => { const x = getDefSafe(a), y = getDefSafe(b); return (x.types.includes('Land') - y.types.includes('Land')) || (x.cmc - y.cmc) || a.localeCompare(b); });
     const tab = G.lab.tab, card = G.lab.card;
     const btn = G.lab.ran ? (G.g.over ? 'Watch it again' : 'Restart the demo') : 'See it in action';
-    el.innerHTML = `<div class="labhead"><div><b>Card simulator</b><span>${esc(deckNameOf(G.lab.deck))}: ${names.length} different cards</span></div><button class="ghost" style="padding:5px 10px;font-size:13px" data-act="quit">Back</button></div>
+    el.innerHTML = `<div class="labhead"><div><b>Card simulator</b><span>${esc(deckNameOf(G.lab.deck))}: ${names.length} different cards</span></div><button class="ghost sm" data-act="quit">Back</button></div>
       <input class="labq" id="labq" placeholder="Search this deck" aria-label="Search this deck" value="${esc(G.lab.q)}">
       <div class="labcards" id="labcards">${names.map(n => `<button class="labcard ${n === card ? 'on' : ''}" data-act="labpick" data-name="${esc(n)}" title="${esc(n)}" aria-label="${esc(n)}" aria-pressed="${n === card}"><img src="${imgOf(n)}" alt="" loading="lazy"></button>`).join('')}</div>
       <div class="labbody" id="labbody">
@@ -1048,7 +1064,7 @@
         <svg class="lines" id="lines"></svg>
         <div class="stackview" id="stackview"></div>
       </div>
-      <aside class="log" id="logp"><header><b>Game log</b><button class="ghost" style="padding:4px 8px;font-size:12px" data-act="toggleLog">Close</button></header><div class="loglist" id="loglist"></div><div class="logfoot" id="logfoot"></div></aside>
+      <aside class="log" id="logp"><header><b>Game log</b><button class="ghost sm" data-act="toggleLog">Close</button></header><div class="loglist" id="loglist"></div><div class="logfoot" id="logfoot"></div></aside>
       ${G.cfg.lab ? '<aside class="labp" id="labp"></aside>' : ''}
     </div>`;
     if (G.cfg.lab) renderLabPanel();
@@ -1068,11 +1084,13 @@
     // While I choose a target, an arrow runs from the source to my cursor.
     app.onmousemove = e => { if (S.screen !== 'game' || !aiming()) { if (G.aim) { G.aim = null; if (S.screen === 'game') renderLines(); } return; } G.aim = [e.clientX, e.clientY]; renderLines(); };
     let press;
-    app.ontouchstart = e => { const c = e.target.closest('.card[data-id]'); if (c) press = setTimeout(() => { showZoom(+c.dataset.id, null, true); press = 'done'; }, 420); };
+    app.ontouchstart = e => { const c = e.target.closest('.card[data-id], .stackitem[data-src]'); if (c) press = setTimeout(() => { showZoom(+(c.dataset.id || c.dataset.src), null, true); press = 'done'; }, 420); };
     app.ontouchend = e => { if (press === 'done') e.preventDefault(); clearTimeout(press); press = null; };
     app.ontouchmove = () => { clearTimeout(press); };
   }
+  const clearRaised = () => { document.querySelectorAll('.hand .raised').forEach(x => x.classList.remove('raised')); };
   function onTableClick(e) {
+    if (!e.target.closest('.hand')) clearRaised();
     const b = e.target.closest('[data-act]');
     if (b) return uiAction(b.dataset.act, b.dataset, b);
     const pop = e.target.closest('.menu-pop'); if (pop) return;
@@ -1089,6 +1107,11 @@
       if (G.presenting && !isWatch()) { finishShow(); return; }
       return cardClick(id, c);
     }
+    const st = e.target.closest('.stackitem[data-src]');
+    if (st) {
+      if (G.presenting && !isWatch()) { finishShow(); return; }
+      return showZoom(+st.dataset.src, null, true);
+    }
     const f = e.target.closest('[data-focus]'); if (f && !G.g.players[+f.dataset.focus].out) { G.pin = { pid: +f.dataset.focus, turn: G.g.turnNo }; return render(); }
   }
   const ACT_SKIP = new Set(['pass', 'endturn', 'payAuto', 'confirmPicks', 'attackAll', 'attackNone', 'attackGo', 'blockGo', 'blockClear', 'pickphys', 'cancel', 'undo', 'topcast']);
@@ -1098,6 +1121,7 @@
     const d = G.dec;
     switch (act) {
       case 'gamemenu': openGameMenu(el); break;
+      case 'cmdtip': showTip(el, true, data.tip); break;
       case 'topcast': cardClick(+data.id, el || document.body); break;
       case 'pass': if (d && d.kind === 'priority') answer(-1); break;
       case 'endturn': passWith('turn'); break;
@@ -1117,7 +1141,7 @@
       case 'pickphys': openPhysPicker(d); break;
       case 'zone': openZone(+data.pid, data.zone); break;
       case 'adjust': openAdjust(); break;
-      case 'toggleLog': G.logOpen = !G.logOpen; $('#tbl').classList.toggle('nolog', !G.logOpen); break;
+      case 'toggleLog': G.logOpen = !G.logOpen; $('#tbl').classList.toggle('nolog', !G.logOpen); if (G.logOpen) renderLog(); break;
       case 'pause': G.paused = !G.paused; render(); if (!G.paused) pump(); break;
       case 'speed': G.speed = G.speed >= 4 ? 0.5 : G.speed * 2; render(); break;
       case 'step': G.paused = true; if (G.presenting) finishShow(); else { G.stepOnce = true; pump(); } break;
@@ -1364,17 +1388,25 @@
   // Battlefield cards shrink just enough for each side to fit in its own space, so nothing needs browser zoom.
   function fitFields() {
     for (const f of document.querySelectorAll('.board .field')) {
+      const rows = [...f.querySelectorAll('.row')];
+      const sig = `${f.clientWidth}x${f.clientHeight}|${rows.map(r => r.childElementCount).join(',')}`;
+      if (f._fitSig === sig) continue;
+      f._fitSig = sig;
       f.style.removeProperty('--cw');
       const first = f.querySelector('.card'); if (!first) continue;
       // Measured from layout boxes: tilted, lifted or gliding cards must not count as overflow.
       const cs = getComputedStyle(f);
       const room = f.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      const used = () => { const kids = [...f.children].filter(k => k.offsetHeight > 0); return kids.reduce((n, k) => n + k.offsetHeight, 0) + (kids.length - 1) * parseFloat(cs.rowGap || 8); };
-      let size = first.offsetWidth;
-      for (let i = 0; i < 16 && size > 30 && used() > room; i++) {
-        size = Math.max(30, Math.round(size * 0.92));
-        f.style.setProperty('--cw', size + 'px');
+      const gap = parseFloat(cs.rowGap) || 8;
+      const used = () => { const kids = [...f.children].filter(k => k.offsetHeight > 0); return kids.reduce((n, k) => n + k.offsetHeight, 0) + Math.max(0, kids.length - 1) * gap; };
+      if (used() <= room) continue;
+      let lo = 30, hi = first.offsetWidth, best = 30;
+      for (let i = 0; i < 6 && hi - lo > 2; i++) {
+        const mid = (lo + hi) >> 1;
+        f.style.setProperty('--cw', mid + 'px');
+        if (used() <= room) { best = mid; lo = mid; } else hi = mid;
       }
+      f.style.setProperty('--cw', best + 'px');
     }
   }
   function renderHud(pid, slot) {
@@ -1392,18 +1424,18 @@
     const topGy = p.gy[p.gy.length - 1], topEx = p.exile[p.exile.length - 1];
     const tile = (zone, name, top, n, hot) => `<button class="ztile ${hot ? 'hot' : ''}" data-act="zone" data-pid="${pid}" data-zone="${zone}" aria-label="${name}, ${n} cards" title="${name}">${top ? `<img src="${imgOf(top)}" alt="">` : `<small>${name}</small>`}<b>${n}</b></button>`;
     const handN = g.handSize(pid);
-    const left = `${(g.multi ? pid !== G.me : pid === G.me) ? '' : '<button class="btn" data-act="gamemenu" style="padding:5px 10px;font-size:13px">Menu</button>'}<div class="who"><b>${esc(p.name)}${p.out ? ` · out, ${ordinal(p.place)}` : ''}${g.active === pid ? ' · their turn'.replace('their', pid === G.me && (!isWatch() || G.cfg.lab) ? 'your' : 'their') : ''}</b><span>${esc(p.deckName)}</span></div>${g.monarch === pid ? '<span class="pill crown">Monarch</span>' : ''}${cmdDmg ? `<span class="pill cmdpill ${cmdHot(pid, cmdSum) ? 'hot' : ''} ${cmdDmg >= 15 ? 'near' : ''}" title="${esc(cmdTip)}">Commander ${cmdDmg}/21</span>` : ''}${pid === G.me && !isWatch() ? `<span class="pill" title="Untapped mana you can use">Mana ${g.availableMana(pid)}</span>` : ''}${pool}`;
+    const left = `${(g.multi ? pid !== G.me : pid === G.me) ? '' : '<button class="btn menubtn" data-act="gamemenu">Menu</button>'}<div class="who"><b>${esc(p.name)}${p.out ? ` · out, ${ordinal(p.place)}` : ''}${g.active === pid ? ' · their turn'.replace('their', pid === G.me && (!isWatch() || G.cfg.lab) ? 'your' : 'their') : ''}</b><span>${esc(p.deckName)}</span></div>${g.monarch === pid ? '<span class="pill crown">Monarch</span>' : ''}${cmdDmg ? `<button type="button" class="pill cmdpill ${cmdHot(pid, cmdSum) ? 'hot' : ''} ${cmdDmg >= 15 ? 'near' : ''}" data-act="cmdtip" data-tip="${esc(cmdTip)}" title="${esc(cmdTip)}">Commander ${cmdDmg}/21</button>` : ''}${pid === G.me && !isWatch() ? `<span class="pill" title="Untapped mana you can use">Mana ${g.availableMana(pid)}</span>` : ''}${pool}`;
     const backs = isWatch() && pid !== G.me
       ? `<div class="oppcards">${p.hand.slice(0, 10).map(c => `<div class="card" data-id="${c.id}" data-group=",${c.id}," style="width:30px;margin-left:-12px"><img src="${imgOf(c)}" alt="${esc(c.name)}"></div>`).join('')}</div>`
       : pid !== G.me ? `<div class="oppcards">${Array.from({ length: Math.min(handN, 10) }, () => '<div class="card back"></div>').join('')}</div>` : '';
     const libTile = topLib
       ? `<button class="ztile lib hot" data-act="topcast" data-id="${topLib.id}" title="Cast ${esc(topLib.name)} from top of library" aria-label="Cast ${esc(topLib.name)} from top of library"><img src="${imgOf(topLib)}" alt=""><b>${g.libSize(pid)}</b></button>`
       : `<div class="ztile lib" title="Library"><b>${g.libSize(pid)}</b></div>`;
-    const right = `<span class="pill" title="Cards in hand">Hand ${handN}</span>${backs}${libTile}${tile('gy', 'Graveyard', topGy, p.gy.length, gyAct)}${tile('exile', 'Exile', topEx, p.exile.length, d && d.kind === 'priority' && d.player === pid && d.actions.some(a => a.fromExile))}${p.commanderId ? `<div class="cmdz">${p.command.length ? p.command.map(c => cardHtml(c, 'cmd')).join('') : tile('command', 'Command', null, 0, false)}</div>` : ''}`;
+    const right = `<span class="pill handpill ${pid === G.me ? 'mine' : ''}" title="Cards in hand">Hand ${handN}</span>${backs}${libTile}${tile('gy', 'Graveyard', topGy, p.gy.length, gyAct)}${tile('exile', 'Exile', topEx, p.exile.length, d && d.kind === 'priority' && d.player === pid && d.actions.some(a => a.fromExile))}${p.commanderId ? `<div class="cmdz">${p.command.length ? p.command.map(c => cardHtml(c, 'cmd')).join('') : tile('command', 'Command', null, 0, false)}</div>` : ''}`;
     const el = $('#' + slot);
-    el.innerHTML = `<div class="hudside">${left}</div>
+    setHtml(el, `<div class="hudside">${left}</div>
       <div class="avatar ${orbPick ? 'pick' : ''} ${orbPicked ? 'picked' : ''} ${G.thinking === pid ? 'thinking' : ''} ${G.lifeFlash[pid] || ''}" data-orb="${pid}" style="--seat:var(--${colorOf(p.deck)})"><img class="face" src="${imgOf(deckOf(p.deck).commander || deckOf(p.deck).face)}" alt=""><div class="orb" title="${p.life} life">${G.lifeShown[pid]}</div></div>
-      <div class="hudside end">${right}</div>`;
+      <div class="hudside end">${right}</div>`);
     markCards(el);
   }
   // The commander damage counter flashes for a moment each time it goes up.
@@ -1412,9 +1444,9 @@
     return Date.now() < (G.cmdUntil[pid] || 0);
   }
   function renderFeed() {
-    const el = $('#feed'); if (!el) return;
+    const el = $('#feed'); if (!el || G.g.multi || innerWidth <= 900) return;
     const g = G.g;
-    el.innerHTML = G.feed.length ? `<span>${isWatch() ? 'Last played' : 'Computer played'}</span>${G.feed.map(id => { const o = g.obj(id); return o ? `<div class="card" data-id="${o.id}" data-group=",${o.id},"><img src="${imgOf(o)}" alt="${esc(o.name)}"></div>` : ''; }).join('')}` : '';
+    setHtml(el, G.feed.length ? `<span>${isWatch() ? 'Last played' : 'Computer played'}</span>${G.feed.map(id => { const o = g.obj(id); return o ? `<div class="card" data-id="${o.id}" data-group=",${o.id},"><img src="${imgOf(o)}" alt="${esc(o.name)}"></div>` : ''; }).join('')}` : '');
   }
   function openGameMenu(anchor) {
     closePop();
@@ -1610,8 +1642,8 @@
     } else if (d.kind === 'number' || d.kind === 'mulligan') prompt = d.prompt || 'Keep this hand?';
     if (isWatch() && !g.over) btns = `<button class="btn" data-act="pause">${G.paused ? 'Resume' : 'Pause'}</button><button class="btn" data-act="step">Step</button><button class="btn" data-act="speed">Speed ${G.speed}×</button>`;
     if (canUndo()) btns += '<button class="btn undobtn" data-act="undo" aria-label="Undo (Z)" title="Undo (Z)">↶</button>';
-    el.innerHTML = `<div class="prompt ${mine ? 'me' : ''}">${esc(prompt)}</div>`;
-    $('#actions').innerHTML = btns;
+    setHtml(el, `<div class="prompt ${mine ? 'me' : ''}">${esc(prompt)}</div>`);
+    setHtml($('#actions'), btns);
     renderLadder();
   }
   // Current phase lit. The pips above and below each phase set stops for the computer's turn and mine.
@@ -1619,13 +1651,13 @@
     const g = G.g, watch = isWatch();
     const lit = { untap: 'upkeep', endcombat: 'damage', cleanup: 'end' }[g.phase] || g.phase;
     const pip = (who, k, l) => (watch ? '' : `<button class="pip ${G.ctl.stops[who][k] ? 'set' : ''}" data-act="stop" data-who="${who}" data-phase="${k}" aria-pressed="${!!G.ctl.stops[who][k]}" aria-label="Stop on ${who === 'mine' ? 'my' : "the computer's"} ${l}" title="Stop on ${who === 'mine' ? 'my' : "the computer's"} ${l}"></button>`);
-    const row = PHASE_LABEL.map(([k, l]) => `<div class="lad ${k === lit ? 'on' : ''} ${k === lit && g.active !== G.me ? 'them' : ''}">${pip('theirs', k, l)}<span title="${l}">${PHASE_SHORT[k]}</span>${pip('mine', k, l)}</div>`).join('');
+    const row = PHASE_LABEL.map(([k, l]) => `<div class="lad ${k === lit ? 'on' : ''} ${k === lit && g.active !== G.me ? 'them' : ''}">${pip('theirs', k, l)}<span title="${l}"><i class="ph-short" style="font-style:normal">${PHASE_SHORT[k]}</i><i class="ph-long" style="font-style:normal">${PHASE_PHONE[k]}</i></span>${pip('mine', k, l)}</div>`).join('');
     const fc = watch ? '' : `<button class="fcbtn ${G.fc ? 'on' : ''}" data-act="fc" aria-pressed="${!!G.fc}" title="Full Control. Ctrl: until you next pass. Ctrl+Shift: until toggled.">${G.fc === 'perm' ? 'Full Control: on' : G.fc === 'temp' ? 'Full Control: until pass' : 'Full Control'}</button>`;
     const passing = G.passMode ? `<button class="passing" data-act="passCancel" title="Stop passing (Esc)">${G.passMode === 'turn' ? 'Passing the turn' : 'Passing until they act'} ✕</button>` : '';
     setHtml($('#ladder'), `<div class="ctlrow">${passing}<button class="fcbtn bugbtn" data-act="bug" title="Tell us about a bug">Report bug</button><button class="fcbtn soundbtn ${MTG_SOUND.state.muted ? 'off' : ''}" data-act="mute" aria-pressed="${MTG_SOUND.state.muted}" title="Turn sound on or off (M)">${soundLabel()}</button>${fc}</div><div class="ladder">${row}</div>`);
     $('#tbl').classList.toggle('fullcontrol', !!G.fc);
   }
-  function handWidth() { return Math.max(70, Math.min(210, innerHeight * (innerWidth <= 900 ? 0.14 : 0.18))); }
+  function handWidth() { return innerWidth <= 900 ? Math.max(64, Math.min(92, innerHeight * 0.125)) : Math.max(92, Math.min(210, innerHeight * 0.18)); }
   function fanHtml(list, room) {
     const w = handWidth(), n = list.length;
     const overlap = n > 1 ? Math.max(w * 0.12, (w * n - room) / (n - 1)) : 0;
@@ -1639,28 +1671,36 @@
     const g = G.g, d = G.dec, me = g.players[G.me]; const el = $('#handbar');
     if (me.physical) {
       const playable = d && d.kind === 'priority' ? d.actions.filter(a => a.from === 'hand').length : 0;
-      el.innerHTML = `<div class="phys"><div><div class="cnt">${me.physHand}</div><small>in your real hand</small></div><div><div class="cnt">${me.physLib}</div><small>in your real library</small></div><button class="playbtn" data-act="pickphys" ${playable ? '' : 'disabled'}>Play a card from my hand${playable ? ` (${playable} legal)` : ''}</button></div>`;
+      setHtml(el, `<div class="phys"><div><div class="cnt">${me.physHand}</div><small>in your real hand</small></div><div><div class="cnt">${me.physLib}</div><small>in your real library</small></div><button class="playbtn" data-act="pickphys" ${playable ? '' : 'disabled'}>Play a card from my hand${playable ? ` (${playable} legal)` : ''}</button></div>`);
       return;
     }
-    const pad = innerWidth <= 900 ? 12 : 490;
+    const pad = innerWidth <= 900 ? 12 : 490, gap = innerWidth <= 900 ? 8 : 14;
     const topAct = d && d.kind === 'priority' && d.player === G.me && d.actions.find(a => a.fromTop);
     const topCard = topAct ? g.obj(topAct.id) : null;
     const topHtml = topCard ? `<div class="topplay"><span class="toplbl">Top of library</span>${cardHtml(topCard)}</div>` : '';
-    const room = Math.max(140, $('#board').clientWidth - pad - (topCard ? handWidth() + 14 : 0));
-    setHtml(el, fanHtml(me.hand, room) + topHtml);
+    const bw = $('#board').clientWidth;
+    const room = Math.max(140, bw - pad - (topCard ? handWidth() + gap : 0));
+    const html = fanHtml(me.hand, room) + topHtml;
+    const changed = el._html !== html || el._bw !== bw;
+    setHtml(el, html);
     markCards(el);
-    nudgeHand();
+    if (changed) { el._bw = bw; nudgeHand(); }
   }
   // A raised card slides sideways when it would otherwise run off the edge of the table.
   function nudgeHand() {
     const hand = $('.hand'), board = $('#board');
     if (!hand || !board) return;
     const zoom = parseFloat(getComputedStyle(hand).getPropertyValue('--handzoom')) || 2.4, b = board.getBoundingClientRect(), gap = 6;
-    for (const s of hand.querySelectorAll('.hslot')) {
+    const slots = [...hand.querySelectorAll('.hslot')];
+    if (!slots.length) return;
+    const parentLeft = slots[0].offsetParent ? slots[0].offsetParent.getBoundingClientRect().left : null;
+    const writes = [];
+    for (const s of slots) {
       const c = s.firstElementChild; if (!c) continue;
-      const mid = (s.offsetParent ? s.offsetParent.getBoundingClientRect().left + s.offsetLeft : s.getBoundingClientRect().left) + s.offsetWidth / 2, half = s.offsetWidth * zoom / 2;
-      c.style.setProperty('--nudge', Math.max(0, b.left + gap + half - mid) - Math.max(0, mid + half - (b.right - gap)) + 'px');
+      const mid = (parentLeft !== null ? parentLeft + s.offsetLeft : s.getBoundingClientRect().left) + s.offsetWidth / 2, half = s.offsetWidth * zoom / 2;
+      writes.push([c, (Math.max(0, b.left + gap + half - mid) - Math.max(0, mid + half - (b.right - gap))) + 'px']);
     }
+    for (const [c, v] of writes) if (c.style.getPropertyValue('--nudge') !== v) c.style.setProperty('--nudge', v);
   }
   let resizeRaf = 0;
   addEventListener('resize', () => { if (!resizeRaf) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; if (S.screen === 'game') render(); }); });
@@ -1669,25 +1709,26 @@
     setHtml($('#stackview'), g.stack.slice(0, g.stack.length - (G.veil ? G.veil.stackHide : 0)).map(it => {
       const pic = it.src ? imgOf(it.src) : '';
       const tgt = (it.c && it.c._picked && it.c._picked.length) ? `→ ${it.c._picked.map(o => o.name).join(', ')}` : '';
-      return `<div class="stackitem" data-si="${g.stack.indexOf(it)}" ${it.src ? `data-src="${it.src.id}"` : ''}>${pic ? `<img src="${pic}" alt="">` : '<div></div>'}<div>${esc(it.label)}<small>${esc(g.players[it.controller].name)} ${esc(tgt)}</small></div></div>`;
+      return `<div class="stackitem" data-si="${g.stack.indexOf(it)}" ${it.src ? `data-src="${it.src.id}" role="button" tabindex="0"` : ''}>${pic ? `<img src="${pic}" alt="">` : '<div></div>'}<div>${esc(it.label)}<small>${esc(g.players[it.controller].name)} ${esc(tgt)}</small></div></div>`;
     }).join(''));
   }
   let logCount = -1;
   function renderLog() {
+    if (!G.logOpen) return;
     const g = G.g; const list = $('#loglist'); if (!list) return;
-    if (logCount === g.logs.length && list.childElementCount) { }
-    logCount = g.logs.length;
+    if (logCount === g.logs.length && list.childElementCount && list._seed === G.cfg.seed) return;
+    logCount = g.logs.length; list._seed = G.cfg.seed;
     const youVerb = m => m.replace(/^You (search)es/, 'You $1').replace(/^You (\w+?)s/, 'You $1');
     list.innerHTML = g.logs.slice(-250).map(l => `<div class="l-${l.kind || ''}">${esc(youVerb(l.msg))}</div>`).join('');
     list.scrollTop = list.scrollHeight;
-    $('#logfoot').innerHTML = `<span class="pill">Seed ${G.cfg.seed}</span>`;
+    setHtml($('#logfoot'), `<span class="pill">Seed ${G.cfg.seed}</span>`);
   }
   const aiming = () => { const d = G.dec; return !!(d && d.kind === 'choose' && d.target && d.ctx && !$('#mbg')); };
   function renderLines() {
     const svg = $('#lines'), board = $('#board'); if (!svg || !board || !G.g) return;
-    const host = board.getBoundingClientRect(); const g = G.g;
+    const g = G.g;
     const pairs = [];
-    if (g.over) { svg.innerHTML = ''; return; }
+    if (g.over) { if (svg.firstChild) svg.innerHTML = ''; return; }
     if (g.combat) for (const a of g.combat.attackers) for (const b of a.blockers) pairs.push([b, a.id, 'var(--block)']);
     if (G.blocks) for (const [b, a] of G.blocks) pairs.push([b, a, 'var(--block)']);
     const hidden = G.veil ? G.veil.stackHide : 0;
@@ -1702,6 +1743,8 @@
       for (const i of G.picks) pairs.push([src, d.options[i], 'var(--target)']);
       if (G.aim) { const hit = document.elementFromPoint(G.aim[0], G.aim[1]); const over = hit && hit.closest('.card.pickable, .avatar.pick'); pairs.push([src, over || { at: G.aim }, 'var(--target)']); }
     }
+    if (!pairs.length) { if (svg.firstChild) svg.innerHTML = ''; return; }
+    const host = board.getBoundingClientRect();
     const elOf = x => (x.at ? { getBoundingClientRect: () => ({ left: x.at[0], top: x.at[1], width: 0, height: 0 }) } : x instanceof Element ? x : x.player !== undefined ? document.querySelector(`[data-orb="${x.player}"]`) : document.querySelector(`.field .card[data-group*=",${x.obj !== undefined ? x.obj : x},"]`));
     svg.innerHTML = `<defs><marker id="arrowT" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10z" fill="var(--target)"/></marker></defs>` + pairs.map(([a, b, col]) => {
       const ea = a && elOf(a), eb = elOf(b);
@@ -1713,11 +1756,11 @@
   }
   function renderNotices() {
     const el = $('#notices'); if (!el) return;
-    if (!G.notices.length) { el.innerHTML = ''; return; }
+    if (!G.notices.length) { setHtml(el, ''); return; }
     const merged = new Map();
     for (const n of G.notices) merged.set(n, (merged.get(n) || 0) + 1);
     const text = [...merged].map(([m, k]) => (k > 1 ? `${m} (×${k})` : m)).join(' ');
-    el.innerHTML = `<div class="notice"><span><b>At your table:</b> ${esc(text)}</span><button class="btn" style="padding:3px 10px" data-act="dismissAll">Done</button></div>`;
+    setHtml(el, `<div class="notice"><span><b>At your table:</b> ${esc(text)}</span><button class="btn" data-act="dismissAll">Done</button></div>`);
   }
   // First the banner, then the summary rises under it.
   function renderOver() {
@@ -1746,6 +1789,7 @@
     const g = G.g, pairs = [];
     if (g.combat) for (const a of g.combat.attackers) for (const b of a.blockers) pairs.push([b, a.id]);
     if (G.blocks) for (const [b, a] of G.blocks) pairs.push([b, a]);
+    if (!pairs.length && !G.hasBlockerShift) return;
     const want = new Map();
     for (const [bid, aid] of pairs) {
       const be = document.querySelector(`.field .card[data-group*=",${bid},"]`), ae = document.querySelector(`.field .card[data-group*=",${aid},"]`);
@@ -1756,6 +1800,7 @@
       const dx = ar.left + ar.width / 2 - (br.left - cx + br.width / 2), dy = ar.top + ar.height / 2 - (br.top - cy + br.height / 2);
       want.set(be, [Math.max(-28, Math.min(28, dx * 0.22)).toFixed(1) + 'px', Math.max(-18, Math.min(18, dy * 0.16)).toFixed(1) + 'px']);
     }
+    G.hasBlockerShift = want.size > 0;
     for (const c of document.querySelectorAll('.field .card.bf')) {
       const v = want.get(c);
       if (v) {
@@ -1804,19 +1849,24 @@
   }
   function playFlip(before) {
     if (!before.size || reducedMotion()) return;
-    const ms = flipMs(), lib = $('#hudM .ztile.lib');
-    let mergeGhosts = 0;
+    const ms = flipMs(), lib = $('#hudM .ztile.lib') || $('#hudP' + G.me + ' .ztile.lib');
+    const libRect = lib ? lib.getBoundingClientRect() : null;
+    // Batch all layout reads before any animation or ghost DOM writes to avoid layout thrash.
+    const items = [];
     for (const el of document.querySelectorAll('.field .card[data-id], .hand .card[data-id]')) {
       if (el.classList.contains('veiled')) continue;
       const id = el.dataset.id, ids = (el.dataset.group || ',' + id + ',').split(',').filter(Boolean);
       if (G.handOffIds && ids.some(x => G.handOffIds.has(+x))) continue;
       const inHand = !!el.closest('.hand'), target = inHand ? (el.closest('.hslot') || el) : el;
-      const old = before.get(id), now = target.getBoundingClientRect();
+      const now = target.getBoundingClientRect();
       if (now.width <= 0 || now.height <= 0) continue;
+      items.push({ el, id, ids, inHand, target, old: before.get(id), now, tapped: el.classList.contains('tapped') });
+    }
+    let mergeGhosts = 0;
+    for (const { el, id, ids, inHand, target, old, now, tapped } of items) {
       if (!old) {
-        if (inHand && lib) {
-          const r = lib.getBoundingClientRect();
-          if (r.width > 0) runFlip(target, [{ translate: `${r.left + r.width / 2 - now.left - now.width / 2}px ${r.top + r.height / 2 - now.top - now.height / 2}px`, scale: r.width / now.width, opacity: 0.4 }, { translate: '0 0', scale: 1, opacity: 1 }], ms);
+        if (inHand && libRect && libRect.width > 0) {
+          runFlip(target, [{ translate: `${libRect.left + libRect.width / 2 - now.left - now.width / 2}px ${libRect.top + libRect.height / 2 - now.top - now.height / 2}px`, scale: libRect.width / now.width, opacity: 0.4 }, { translate: '0 0', scale: 1, opacity: 1 }], ms);
         } else runFlip(el, [{ scale: 0.78, opacity: 0 }, { scale: 1, opacity: 1 }], ms);
         continue;
       }
@@ -1830,7 +1880,7 @@
         if (o) { flyGhost(o, old.r, now, ms, { hideEl: el }); continue; }
       }
       const dx = old.r.left + old.r.width / 2 - now.left - now.width / 2, dy = old.r.top + old.r.height / 2 - now.top - now.height / 2;
-      const tapped = el.classList.contains('tapped'), turned = !inHand && old.tapped !== tapped, resized = Math.abs(old.r.width - now.width) > 2;
+      const turned = !inHand && old.tapped !== tapped, resized = Math.abs(old.r.width - now.width) > 2;
       if (Math.abs(dx) >= 1.5 || Math.abs(dy) >= 1.5 || turned || resized) {
         const from = { translate: `${dx}px ${dy}px` }, to = { translate: '0 0' };
         if (turned) { from.rotate = tapped ? '-7deg' : '7deg'; to.rotate = '0deg'; }
@@ -2000,7 +2050,7 @@
     const acts = d.actions.map((a, i) => [a, i]).filter(([a]) => a.from === 'hand');
     const tabs = ['All', 'Lands', 'Creatures', 'Spells', 'Instant speed'];
     let tab = 'All', q = '';
-    const m = modal(`<h2>Which card are you playing?</h2><div><div class="searchbar"><input id="q" placeholder="Search by name" aria-label="Search by card name"><div class="tabs" id="tb"></div></div><div class="grid" id="gridp" style="margin-top:8px;max-height:58vh"></div></div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2);font-size:13px">Only cards you can legally play right now are shown. Long-press or right-click to read a card.</span><button class="btn" id="cl">Close</button></div>`);
+    const m = modal(`<h2>Which card are you playing?</h2><div class="picker-body"><div class="searchbar"><input id="q" placeholder="Search by name" aria-label="Search by card name"><div class="tabs" id="tb"></div></div><div class="grid" id="gridp"></div></div><div class="row-btns"><span style="margin-right:auto;color:var(--ink-2);font-size:13px">Only cards you can legally play right now are shown. Long-press or right-click to read a card.</span><button class="btn" id="cl">Close</button></div>`);
     const badgeOf = a => (a.type === 'cycle' ? (a.land ? `${a.land}cycle` : 'Cycle') : a.altKey ? 'Alt cost' : '');
     const actRank = a => (a.altKey ? 1 : a.type === 'cycle' ? 2 : 0);
     const paint = () => {
@@ -2023,7 +2073,7 @@
     $('#tb', m).onclick = e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; paint(); } };
     $('#gridp', m).onclick = e => { const b = e.target.closest('[data-a]'); if (!b) return; const i = +b.dataset.a; closeModal(); doAct([d.actions[i], i]); };
     $('#cl', m).onclick = closeModal;
-    $('#q', m).focus();
+    if (!matchMedia('(pointer: coarse)').matches) $('#q', m).focus();
   }
   // Manual corrections for the physical table. Stored so a resumed game replays them too.
   const applyManual = x => MTG_UNDO.applyManual(G.g, x);
@@ -2074,6 +2124,10 @@
       e.preventDefault();
       if (G.presenting && !isWatch()) { finishShow(); return; }
       return cardClick(+el.dataset.id, el);
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && el.classList && el.classList.contains('stackitem') && el.dataset.src) {
+      e.preventDefault();
+      return showZoom(+el.dataset.src, null, true);
     }
     if ((e.key === 'Enter' || e.key === ' ') && tag === 'BUTTON') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
