@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' https://foundations-api.estefanogomez23.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bug reports · Foundations Table Admin</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Barlow+Condensed:wght@500;600;700&amp;family=Spectral+SC:wght@500;700&amp;display=swap">
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <header><div class="top">
+    <strong class="brand">Foundations Table <small>— Admin</small></strong>
+    <div class="controls" id="tools" hidden>
+      <span id="sync" role="status"></span>
+      <button id="refresh">Refresh</button><button id="logout">Sign out</button>
+    </div>
+  </div></header>
+  <main>
+    <section id="login" hidden>
+      <h1>Sign in</h1>
+      <form id="login-form">
+        <label for="password">Admin password</label>
+        <input type="password" id="password" autocomplete="current-password" required>
+        <button class="primary">Sign in</button>
+        <p id="login-error" role="alert"></p>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <h1>Bug reports</h1>
+      <div id="filters" role="group" aria-label="Filter reports by status"></div>
+      <div id="split">
+        <section id="list" aria-label="Reports"></section>
+        <article id="detail" aria-label="Report detail" tabindex="-1">
+          <button id="back">← Back to reports</button>
+          <div id="report"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+  <dialog id="lightbox" aria-label="Full-size screenshot">
+    <button id="close" aria-label="Close screenshot">×</button>
+    <img id="full-shot" alt="Full-size bug report screenshot">
+  </dialog>
+</body>
+</html>
