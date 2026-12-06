@@ -1,12 +1,23 @@
-const origins = new Set([
+const prodOrigins = new Set([
   'https://sigmaone-eth.github.io',
-  'http://localhost:8124',
-  'http://127.0.0.1:8124',
 ]);
 const statuses = new Set(['new', 'read', 'archived']);
 const encoder = new TextEncoder();
 const maxBody = 2.5 * 1024 * 1024;
+const maxSmallBody = 4096;
 const maxShot = 1572864;
+const shotTtlSeconds = 90 * 86400;
+
+function allowedOrigins(env) {
+  const list = new Set(prodOrigins);
+  if (typeof env.DEV_ORIGINS === 'string') {
+    for (const item of env.DEV_ORIGINS.split(',')) {
+      const origin = item.trim();
+      if (origin) list.add(origin);
+    }
+  }
+  return list;
+}
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -92,7 +103,7 @@ async function ipHash(request, env) {
       const left = head ? head.split(':') : [];
       const right = tail ? tail.split(':') : [];
       const groups = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
-      ip = groups.slice(0, 4).join(':') + '::/64';
+      ip = groups.slice(0, 3).join(':') + '::/48';
       if (groups.slice(0, 6).join(':') === '0:0:0:0:0:ffff') {
         const [hi, lo] = groups.slice(6).map(group => parseInt(group, 16));
         ip = [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
@@ -101,7 +112,10 @@ async function ipHash(request, env) {
       // Keep raw header value if it is not valid IPv6 syntax.
     }
   }
-  return base64url(await digest(JSON.stringify(['foundations-api', ip, env.ADMIN_PASSWORD || ''])));
+  // Never mix ADMIN_PASSWORD into stored IP hashes; use a dedicated rotatable secret.
+  const secret = env.RATE_LIMIT_SECRET || 'foundations-api-rate-limit-v1';
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return base64url(await crypto.subtle.sign('HMAC', key, encoder.encode(ip)));
 }
 
 async function takeHit(db, kind, hash, limit, windowMs) {
@@ -116,6 +130,11 @@ async function takeHit(db, kind, hash, limit, windowMs) {
 }
 
 async function submit(request, env) {
+  if (Number(request.headers.get('content-length')) > maxBody) throw new ApiError(413, 'too_large');
+  // Enforce per-IP and global quotas before buffering or decoding up to 2.5 MiB.
+  const hash = await ipHash(request, env);
+  await takeHit(env.DB, 'bug', hash, 10, 3600000);
+  await takeHit(env.DB, 'bug_global', 'global', 200, 3600000);
   const body = await readJson(request);
   if (typeof body?.text !== 'string') throw new ApiError(400, 'bad_input');
   const text = string(body.text.trim(), 2000);
@@ -137,8 +156,7 @@ async function submit(request, env) {
     id, new Date().toISOString(), text, string(body.page ?? '', 500), string(body.ua ?? '', 400),
     string(body.build ?? '', 40), string(body.context ?? '', 6000), consoleJson, requests, clicks, boxes, Number(!!shot),
   );
-  await takeHit(env.DB, 'bug', await ipHash(request, env), 10, 3600000);
-  if (shot) await env.SHOTS.put('shot:' + id, shot);
+  if (shot) await env.SHOTS.put('shot:' + id, shot, { expirationTtl: shotTtlSeconds });
   try {
     await insert.run();
   } catch (error) {
@@ -155,9 +173,9 @@ async function tokenHash(token, password) {
 
 async function login(request, env) {
   if (!env.ADMIN_PASSWORD) throw new ApiError(503, 'not_configured');
-  const body = await readJson(request);
   const hash = await ipHash(request, env);
   await takeHit(env.DB, 'login_fail', hash, 8, 15 * 60000);
+  const body = await readJson(request, maxSmallBody);
   const supplied = new Uint8Array(await digest(typeof body?.password === 'string' ? body.password : ''));
   const expected = new Uint8Array(await digest(env.ADMIN_PASSWORD));
   let difference = 0;
@@ -204,7 +222,7 @@ async function listBugs(db, status) {
 
 async function bugDetail(request, env, id) {
   if (request.method === 'PATCH') {
-    const status = (await readJson(request))?.status;
+    const status = (await readJson(request, maxSmallBody))?.status;
     if (!statuses.has(status)) throw new ApiError(400, 'bad_status');
     const updated = await env.DB.prepare('UPDATE bugs SET status = ? WHERE id = ?').bind(status, id).run();
     if (!updated.meta.changes) throw new ApiError(404, 'not_found');
@@ -233,6 +251,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const origin = request.headers.get('origin');
+    const origins = allowedOrigins(env);
     const headers = { vary: 'Origin', 'cache-control': 'no-store' };
     if (origins.has(origin)) {
       headers['access-control-allow-origin'] = origin;
