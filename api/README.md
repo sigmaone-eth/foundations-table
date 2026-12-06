@@ -1,6 +1,6 @@
 # Foundations Table bug reports
 
-Run these commands from the `api/` directory. Create the D1 database for reports and the KV namespace for JPEG screenshots.
+Run these commands from the `api/` directory. Install the pinned Wrangler CLI first (`npm ci`), then create the D1 database for reports and the KV namespace for JPEG screenshots.
 
 ```sh
 npx wrangler d1 create foundations-api
