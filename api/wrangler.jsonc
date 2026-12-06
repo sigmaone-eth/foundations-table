@@ -6,9 +6,9 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "d1_databases": [
-    { "binding": "DB", "database_name": "foundations-api", "database_id": "REPLACE_ME" }
+    { "binding": "DB", "database_name": "foundations-api", "database_id": "195ce522-4d38-4de4-a275-701f9c614ee6" }
   ],
   "kv_namespaces": [
-    { "binding": "SHOTS", "id": "REPLACE_ME" }
+    { "binding": "SHOTS", "id": "04f50dc1f5d14aff92e0b3981ee0b54b" }
   ]
 }
