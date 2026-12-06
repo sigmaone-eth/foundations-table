@@ -1315,7 +1315,7 @@
   const canDeselectAttacker = id => !G.dec.must.includes(id) || !G.dec.check(attackList());
   // ---------- Bug reports ----------
   const BUG_API = 'https://foundations-api.estefanogomez23.workers.dev';
-  const BUILD = '2026-11-18';
+  const BUILD = '2026-12-05';
   function bugContext() {
     if (!G.g) return `Build ${BUILD} · No active game`;
     const g = G.g, p = g.players;
