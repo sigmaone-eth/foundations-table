@@ -200,17 +200,23 @@ function section(title, ...children) {
   return group;
 }
 
+const trustedPageOrigins = new Set([
+  'https://sigmaone-eth.github.io',
+  'http://localhost:8124',
+  'http://127.0.0.1:8124',
+]);
+
 function safePage(page) {
   try {
     const url = new URL(page);
-    if (['https:', 'http:'].includes(url.protocol)) {
+    if (trustedPageOrigins.has(url.origin)) {
       const link = element('a', page);
       link.href = url.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       return link;
     }
-  } catch { /* Paths and malformed URLs are displayed as text. */ }
+  } catch { /* External, relative, and malformed URLs are displayed as text. */ }
   return element('span', page || '—');
 }
 
@@ -344,7 +350,7 @@ async function loadShot(id, container, version) {
     }, 'shot');
     const download = element('a', 'Download screenshot', 'download');
     download.href = shotUrl;
-    download.download = 'bug-' + id + '.jpg';
+    download.download = 'bug-' + String(id).replace(/[^a-zA-Z0-9_-]/g, '') + '.jpg';
     img.addEventListener('error', () => {
       if (version === detailVersion) preview.replaceWith(element('p', 'Screenshot preview unavailable.'));
     });

@@ -12,12 +12,13 @@ Replace the two `REPLACE_ME` values in `api/wrangler.jsonc` with the database ID
 ```sh
 npx wrangler d1 execute foundations-api --remote --file=schema.sql
 npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put RATE_LIMIT_SECRET
 npx wrangler deploy
 ```
 
 ## Local development
 
-Create a private `api/.dev.vars` containing `ADMIN_PASSWORD=...`, substituting your local password. Keep this file out of version control. Initialize the local database and start the Worker.
+Create a private `api/.dev.vars` containing `ADMIN_PASSWORD=...`, `RATE_LIMIT_SECRET=...`, and `DEV_ORIGINS=http://localhost:8124,http://127.0.0.1:8124`, substituting your local values. Keep this file out of version control. Initialize the local database and start the Worker.
 
 ```sh
 npx wrangler d1 execute foundations-api --local --file=schema.sql
