@@ -13,8 +13,11 @@ for (const [id, d] of Object.entries(src)) {
   [d.commander, ...list, d.basic[0]].forEach(n => names.add(n));
 }
 const out = {}; const all = [...names];
+const API_ORIGIN = 'https://api.scryfall.com';
+const onApiOrigin = u => { try { return new URL(u).origin === API_ORIGIN; } catch { return false; } };
 async function coll(ids) {
-  const r = await fetch('https://api.scryfall.com/cards/collection', { method: 'POST', headers: UA, body: JSON.stringify({ identifiers: ids }) });
+  const r = await fetch(`${API_ORIGIN}/cards/collection`, { method: 'POST', headers: UA, body: JSON.stringify({ identifiers: ids }), redirect: 'error' });
+  if (!r.ok) throw new Error(`Scryfall collection failed: HTTP ${r.status}`);
   return r.json();
 }
 for (let i = 0; i < all.length; i += 75) {
@@ -29,8 +32,16 @@ for (let i = 0; i < all.length; i += 75) {
     console.log('non-fdc printing:', miss.length);
   }
 }
-const toks = []; let url = 'https://api.scryfall.com/cards/search?q=set%3Atfdc&unique=prints';
-while (url) { const r = await (await fetch(url, { headers: UA })).json(); toks.push(...r.data); url = r.next_page; await sleep(120); }
+const toks = []; let url = `${API_ORIGIN}/cards/search?q=set%3Atfdc&unique=prints`;
+while (url) {
+  if (!onApiOrigin(url)) throw new Error(`Unexpected pagination origin: ${url}`);
+  const resp = await fetch(url, { headers: UA, redirect: 'error' });
+  if (!resp.ok) throw new Error(`Scryfall search failed: HTTP ${resp.status}`);
+  const r = await resp.json();
+  toks.push(...r.data);
+  url = r.next_page;
+  await sleep(120);
+}
 fs.writeFileSync('tools/raw.json', JSON.stringify({ cards: out, tokens: toks }));
 const slim = c => {
   const f = c.card_faces?.[0];

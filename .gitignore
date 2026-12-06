@@ -9,3 +9,8 @@ Thumbs.db
 node_modules/
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+**/.dev.vars
+**/.dev.vars.*
+.wrangler/

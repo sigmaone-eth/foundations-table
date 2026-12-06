@@ -1,6 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "table", "runtimeExecutable": "python", "runtimeArgs": ["C:/Users/Estefano/Documents/foundations-table/tools/serve.py"], "port": 8124 }
+    { "name": "table", "runtimeExecutable": "python", "runtimeArgs": ["tools/serve.py"], "port": 8124 }
   ]
 }

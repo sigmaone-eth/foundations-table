@@ -53,7 +53,11 @@ const IMG_ORIGIN = 'https://cards.scryfall.io', API_ORIGIN = 'https://api.scryfa
 const onOrigin = (u, origin) => { try { return new URL(u).origin === origin; } catch { return false; } };
 const b64 = async (url, file) => {
   if (!fs.existsSync(file) && !onOrigin(url, IMG_ORIGIN)) { console.warn(`SKIP ${file}: image URL is not on ${IMG_ORIGIN}: ${url}`); return null; }
-  if (!fs.existsSync(file)) { const r = await fetch(url, { headers: UA }); fs.writeFileSync(file, Buffer.from(await r.arrayBuffer())); await sleep(70); }
+  if (!fs.existsSync(file)) {
+    const r = await fetch(url, { headers: UA, redirect: 'error' });
+    if (!r.ok) throw new Error(`Image fetch failed (${r.status}): ${url}`);
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer())); await sleep(70);
+  }
   return fs.readFileSync(file).toString('base64');
 };
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -64,7 +68,9 @@ for (const [name, b] of Object.entries(bundleOf)) {
 }
 for (const [k, uri] of Object.entries(tokenUri)) {
   if (!onOrigin(uri, API_ORIGIN)) { console.warn(`SKIP token ${k}: card URL is not on ${API_ORIGIN}: ${uri}`); continue; }
-  const t = await (await fetch(uri, { headers: UA })).json(); await sleep(90);
+  const resp = await fetch(uri, { headers: UA, redirect: 'error' });
+  if (!resp.ok) throw new Error(`Token fetch failed (${resp.status}) for ${k}: ${uri}`);
+  const t = await resp.json(); await sleep(90);
   const img = await b64(t.image_uris?.normal || t.card_faces?.[0]?.image_uris?.normal, `tools/arena-img/t-${slug(k)}.jpg`); if (img) { bundles.T['T:' + k] = img; n++; }
 }
 for (const [k, v] of Object.entries(bundles)) { fs.writeFileSync(`data/arena-img-${k}.js`, `globalThis.MTG_AVATAR_IMG(${JSON.stringify(v)});\n`); console.log(k, Object.keys(v).length, 'images', (fs.statSync(`data/arena-img-${k}.js`).size / 1e6).toFixed(1), 'MB'); }
