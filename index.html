@@ -494,7 +494,7 @@ button.card { padding: 0; text-align: left; }
 .bugbox #bugGo { background: var(--go); color: var(--go-ink); font-weight: 700; }
 .bugbox #bugMsg:empty { display: none; }
 .bugbox #bugMsg.error { color: var(--bad); }
-.bugbox #bugMsg.sent { color: var(--ok); }
+.bugbox #bugMsg.sent { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: 8px; padding: 10px 12px; font-weight: 600; }
 @media (pointer: coarse), (max-width: 599px) { .bugbox button { min-width: 40px; min-height: 40px; } }
 .bugbtn { border-color: color-mix(in srgb, var(--attack) 55%, var(--line)); }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }

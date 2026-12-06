@@ -1416,8 +1416,9 @@
         <p>Drag on the screenshot. Box points at the problem; Blur hides private data.</p>
       </div>
       <p id="bugMeta"></p>
+      <p id="bugMsg" role="status"></p>
       <div class="bugactions"><button id="bugCopy" hidden>Copy report</button><button id="bugNo">Cancel</button><button id="bugGo">Send</button></div>
-      <p id="bugMsg" role="status"></p><textarea id="bugManual" aria-label="Full report to copy" readonly hidden></textarea></section>`;
+      <textarea id="bugManual" aria-label="Full report to copy" readonly hidden></textarea></section>`;
     document.body.append(bg);
     const find = selector => $(selector, bg);
     const canvas = find('canvas'), ctx = canvas.getContext('2d'), marks = [];
@@ -1539,8 +1540,11 @@
         const res = await fetch(BUG_API + '/bugs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         msg.className = 'sent';
-        msg.textContent = 'Sent. Thanks!';
-        setTimeout(() => { if (bg.isConnected) closeBug(); }, 1500);
+        msg.textContent = 'Bug report sent! Thanks — you can close this panel whenever you’re ready.';
+        go.textContent = 'Sent';
+        const no = find('#bugNo');
+        no.textContent = 'Close';
+        no.focus();
       } catch (error) {
         failedReport = body;
         lock(false);
